@@ -168,5 +168,5 @@ because Windows' built-in HEIF encoder needs an HEVC encoder.
   [limitations.md](limitations.md): 512 x 512 tiles on six encoders at once, and BT.709
   conversion under a BT.601 label. Installed: "Save as" HEIC from a JPEG works in Photos
   and Paint (after restarting them). Re-saving no longer inflates photos: QP 5 coarser
-  than requested keeps them at about their original size (see limitations.md). Open: EXIF;
+  than requested keeps them at about their original size (see limitations.md); checked after installation by rotating in Photo Viewer. Open: EXIF;
   an iPhone.
