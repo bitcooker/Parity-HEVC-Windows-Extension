@@ -259,8 +259,12 @@ creation time. Errors are shown in a message box and leave the original untouche
 
 What these values replaced is saved under `HKLM\SOFTWARE\Parity\HEVC Extension` and
 restored on uninstall, but only where the value is still the one the extension wrote.
-`tools/Install.ps1` copies the DLL to `%ProgramFiles%\Parity HEVC Extension` and
-registers it with `regsvr32`.
+The setup ([installer/README.md](../installer/README.md)) installs to `%ProgramFiles%\Parity HEVC Extension`
+and registers through the same code: `ParityHeif.dll`'s `DllRegisterServer`, and `ParityHevc.dll`'s
+`DllInstall` in two parts, `machine` (HKLM, as LocalSystem) and `user` (the preferred decoder and
+encoder in HKCU, for every user through Active Setup). `DllRegisterServer` of `ParityHevc.dll` does
+both for the registering user. `tools/Install.ps1` copies the build output and runs `regsvr32`, for
+development.
 
 MSIX packaging is not used for the codec: MSIX has no extension point for WIC decoders.
 A sparse package could add a Windows 11 context-menu entry later.

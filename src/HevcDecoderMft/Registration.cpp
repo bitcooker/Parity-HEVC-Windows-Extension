@@ -148,8 +148,6 @@ namespace parity::mft
         RETURN_IF_FAILED(MFTRegister(CLSID_ParityHevcDecoder, MFT_CATEGORY_VIDEO_DECODER,
                                      const_cast<LPWSTR>(kDecoderName), 0, ARRAYSIZE(inputs), inputs,
                                      ARRAYSIZE(outputs), outputs, nullptr));
-
-        SetPreferred(kPreferredKey, kSavedKey, kDecoderClsid);
         return S_OK;
     }
     CATCH_RETURN();
@@ -159,8 +157,6 @@ namespace parity::mft
     {
         const HRESULT unregistered = MFTUnregister(CLSID_ParityHevcDecoder);
         const LSTATUS deleted = RegDeleteTreeW(HKEY_LOCAL_MACHINE, kClassKey);
-
-        RestorePreferred(kPreferredKey, kSavedKey, kDecoderClsid);
 
         RETURN_IF_FAILED_EXPECTED(unregistered == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? S_OK : unregistered);
         RETURN_IF_WIN32_ERROR(deleted == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : deleted);
@@ -185,7 +181,6 @@ namespace parity::mft
         RETURN_IF_FAILED(MFTRegister(CLSID_ParityHevcEncoder, MFT_CATEGORY_VIDEO_ENCODER,
                                      const_cast<LPWSTR>(kEncoderName), 0, ARRAYSIZE(inputs), inputs,
                                      ARRAYSIZE(outputs), outputs, nullptr));
-        SetPreferred(kPreferredEncoderKey, kSavedEncoderKey, kEncoderClsid);
         return S_OK;
     }
     CATCH_RETURN();
@@ -195,9 +190,26 @@ namespace parity::mft
     {
         const HRESULT unregistered = MFTUnregister(CLSID_ParityHevcEncoder);
         const LSTATUS deleted = RegDeleteTreeW(HKEY_LOCAL_MACHINE, kEncoderClassKey);
-        RestorePreferred(kPreferredEncoderKey, kSavedEncoderKey, kEncoderClsid);
         RETURN_IF_FAILED_EXPECTED(unregistered == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? S_OK : unregistered);
         RETURN_IF_WIN32_ERROR(deleted == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : deleted);
+        return S_OK;
+    }
+    CATCH_RETURN();
+
+    HRESULT RegisterUser() noexcept
+    try
+    {
+        SetPreferred(kPreferredKey, kSavedKey, kDecoderClsid);
+        SetPreferred(kPreferredEncoderKey, kSavedEncoderKey, kEncoderClsid);
+        return S_OK;
+    }
+    CATCH_RETURN();
+
+    HRESULT UnregisterUser() noexcept
+    try
+    {
+        RestorePreferred(kPreferredKey, kSavedKey, kDecoderClsid);
+        RestorePreferred(kPreferredEncoderKey, kSavedEncoderKey, kEncoderClsid);
         return S_OK;
     }
     CATCH_RETURN();

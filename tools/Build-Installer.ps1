@@ -1,0 +1,82 @@
+#Requires -Version 7
+<#
+.SYNOPSIS
+    Builds the installer: out\installer\ParityHevcExtensionSetup.exe and ParityHevcExtension.msi.
+
+.DESCRIPTION
+    Builds the Release binaries (tools/Build.ps1), then the WiX projects in installer\ with the .NET SDK
+    (WiX Toolset 5 comes from NuGet). The .NET SDK is taken from PATH or %LOCALAPPDATA%\Microsoft\dotnet,
+    and installed there for the current user when missing (no administrator needed).
+
+    ParityHevcExtensionSetup.exe is the full setup: Visual C++ runtime when needed, the MSI, and
+    Microsoft's HEIF Image Extension from the Microsoft Store (winget) when missing.
+    ParityHevcExtension.msi alone needs the Visual C++ 2015-2022 runtime (x64) installed already.
+
+    The version comes from src\WicCodec\Version.h.
+
+.EXAMPLE
+    tools/Build-Installer.ps1
+    tools/Build-Installer.ps1 -NoBuild      # package the binaries already in out\bin\x64\Release
+#>
+[CmdletBinding()]
+param(
+    [switch] $NoBuild
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path $PSScriptRoot -Parent
+
+if (-not $NoBuild) {
+    & (Join-Path $PSScriptRoot 'Build.ps1') -Configuration Release
+}
+$binDir = Join-Path $repoRoot 'out\bin\x64\Release\'
+foreach ($name in 'ParityHeif.dll', 'ParityHevc.dll', 'ParityRotate.exe', 'ParitySetupHelper.exe') {
+    if (-not (Test-Path (Join-Path $binDir $name))) {
+        throw "$name is missing in $binDir; build Release first."
+    }
+}
+
+# The version, as 1.2.3.4 for Windows Installer and 1,2,3,4 for Active Setup.
+$header = Get-Content (Join-Path $repoRoot 'src\WicCodec\Version.h') -Raw
+$parts = foreach ($field in 'MAJOR', 'MINOR', 'PATCH', 'BUILD') {
+    if ($header -notmatch "#define PARITY_VERSION_$field\s+(\d+)") { throw "PARITY_VERSION_$field not found." }
+    $Matches[1]
+}
+$version = $parts -join '.'
+
+# Visual C++ redistributable of the newest toolset that Visual Studio has.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$redist = Get-ChildItem (Join-Path $vsPath 'VC\Redist\MSVC') -Directory |
+    Where-Object Name -Match '^\d+\.\d+\.\d+$' | Sort-Object { [version]$_.Name } | Select-Object -Last 1
+$vcRedist = Join-Path $redist.FullName 'vc_redist.x64.exe'
+if (-not (Test-Path $vcRedist)) {
+    throw "vc_redist.x64.exe not found in $($redist.FullName)."
+}
+$vcVersion = [version]$redist.Name
+if ($vcVersion.Major -ne 14) {
+    throw "Unexpected Visual C++ redistributable version $vcVersion."
+}
+
+# .NET SDK for WiX.
+$dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue)?.Source
+if (-not $dotnet) {
+    $dotnet = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'
+}
+if (-not (Test-Path $dotnet) -or -not (& $dotnet --list-sdks)) {
+    Write-Host 'Installing the .NET 8 SDK for the current user...'
+    $script = Join-Path ([IO.Path]::GetTempPath()) 'dotnet-install.ps1'
+    Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $script -UseBasicParsing
+    & $script -Channel 8.0 -InstallDir (Split-Path $dotnet) -NoPath
+}
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+
+# The bundle builds the MSI through its project reference.
+& $dotnet build (Join-Path $repoRoot 'installer\Bundle\Bundle.wixproj') -c Release -nologo -v:minimal `
+    "-p:ProductVersion=$version" "-p:ActiveSetupVersion=$($parts -join '%2C')" "-p:BinDir=$binDir" `
+    "-p:VcRedist=$vcRedist" "-p:VcRedistMinor=$($vcVersion.Minor)" "-p:VcRedistBuild=$($vcVersion.Build)"
+if ($LASTEXITCODE -ne 0) {
+    throw "The installer build failed with exit code $LASTEXITCODE."
+}
+$out = Join-Path $repoRoot 'out\installer'
+Write-Host "Built $(Join-Path $out 'ParityHevcExtensionSetup.exe') and ParityHevcExtension.msi, version $version"

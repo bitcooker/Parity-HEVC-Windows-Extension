@@ -1,0 +1,18 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!-- Built by tools/Build-Installer.ps1, which passes ProductVersion, ActiveSetupVersion and BinDir. -->
+  <PropertyGroup>
+    <OutputName>ParityHevcExtension</OutputName>
+    <!-- ICE61: same-version upgrades are wanted (see MajorUpgrade in Package.wxs). -->
+    <SuppressIces>ICE61</SuppressIces>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.0.0</ProductVersion>
+    <ActiveSetupVersion Condition="'$(ActiveSetupVersion)' == ''">0,1,0,0</ActiveSetupVersion>
+    <BinDir Condition="'$(BinDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\bin\x64\Release\</BinDir>
+    <DefineConstants>Version=$(ProductVersion);ActiveSetupVersion=$(ActiveSetupVersion);BinDir=$(BinDir)</DefineConstants>
+    <OutputPath>$(MSBuildThisFileDirectory)..\..\out\installer\</OutputPath>
+    <IntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\out\installer\obj\Package\</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+</Project>

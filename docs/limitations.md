@@ -110,10 +110,11 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
 
 ## Known limitations
 
-- **Paint and Microsoft's HEIF decoder work only for the user who installed the
-  extension**, because the preferred-decoder entry is per user (`tools/Install.ps1` writes
-  it for the user running it). Other users can be added by running `regsvr32
-  "%ProgramFiles%\Parity HEVC Extension\ParityHevc.dll"` from their own elevated prompt.
+- **Microsoft's HEIF decoder and encoder use ours only for users who have the preferred-transform
+  entries** (per user, in HKCU). The setup gives them to every user at sign-in (Active Setup);
+  `tools/Install.ps1` only to the user running it. Other users of a script installation can run
+  `regsvr32 /n /i:user "%ProgramFiles%\Parity HEVC Extension\ParityHevc.dll"` (no administrator
+  needed).
 - **Video is decoded in software** (libde265, a few threads): fine for phone videos up to
   1080p, slow for 4K. The GPU path (phase 6) handles single intra pictures only, not
   video with references.
@@ -126,8 +127,7 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
   rotating in Photos and Photo Viewer): Windows' HEIF encoder decodes, converts and
   encodes again through our x265 encoder (phase 10), losing a little quality each time
   (about 44 to 46 dB PSNR at the default setting, at about the original size). Lossless rotation is the Explorer command
-  (phase 9). Like decoding in Paint, saving works only for the user who installed the
-  extension (per-user preferred encoder).
+  (phase 9). Like decoding in Paint, saving needs the per-user preferred-transform entries (above).
 - **x64 only.** 32-bit programs and ARM64 Windows are not served.
 - **HEVC only.** AVIF and other HEIF codecs are not included (Windows' AV1 extension
   handles AVIF).

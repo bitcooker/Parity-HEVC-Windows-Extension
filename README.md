@@ -58,6 +58,8 @@ src/Common/          shared code: HEIF reading, colour, pixel conversion, loggin
 src/WicCodec/        ParityHeif.dll: WIC decoder, frame, metadata reader, registration
 src/HevcDecoderMft/  ParityHevc.dll: HEVC video decoder and encoder for Media Foundation
 src/RotateTool/      ParityRotate.exe: lossless rotation, run from Explorer's context menu
+src/SetupHelper/     ParitySetupHelper.exe: installs Microsoft's HEIF Image Extension during setup
+installer/           WiX projects: the MSI and the setup bundle (tools/Build-Installer.ps1)
 tests/UnitTests/     GoogleTest unit tests for src/Common and the codec classes
 tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the shell
 tests/data/          generated test pictures (tools/New-TestImages.ps1)
@@ -86,7 +88,21 @@ The first build installs libheif, libde265, WIL and GoogleTest through vcpkg (ma
 or else the copy bundled with Visual Studio. Output goes to `out\bin\x64\<Configuration>`.
 The solution `ParityHevcExtension.sln` also opens in Visual Studio.
 
-Install, check and remove (from an elevated PowerShell 7):
+## Installing
+
+Build the setup and run it:
+
+```powershell
+tools/Build-Installer.ps1        # out\installer\ParityHevcExtensionSetup.exe (and the MSI)
+```
+
+`ParityHevcExtensionSetup.exe` installs the Visual C++ runtime when needed, the extension
+(an MSI, removable from Settings > Apps) and Microsoft's HEIF Image Extension from the
+Microsoft Store when it is missing. Every user account is set up at its next sign-in.
+Restart Explorer, Photos and Paint afterwards. Details: [installer/README.md](installer/README.md).
+
+For development, the scripts install the build output directly instead (from an elevated
+PowerShell 7; not together with the setup):
 
 ```powershell
 tools/Install.ps1                # copy to %ProgramFiles%\Parity HEVC Extension, register

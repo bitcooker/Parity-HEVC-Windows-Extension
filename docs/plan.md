@@ -170,3 +170,21 @@ because Windows' built-in HEIF encoder needs an HEVC encoder.
   and Paint (after restarting them). Re-saving no longer inflates photos: QP 5 coarser
   than requested keeps them at about their original size (see limitations.md); checked after installation by rotating in Photo Viewer. EXIF: kept by Paint; lost by Photos while it read through our decoder, because Windows' HEIF encoder copies metadata only from Microsoft's decoder, so Photos now uses that one (see limitations.md). Open: confirming EXIF after a Photos edit with the new version;
   an iPhone.
+
+## Phase 11: Installer
+
+- A standard Windows setup instead of the development scripts: an MSI (WiX Toolset 5)
+  inside a setup bundle (`ParityHevcExtensionSetup.exe`) that also installs the Visual C++
+  runtime when needed and Microsoft's HEIF Image Extension from the Microsoft Store
+  (winget) when it is missing. Built by `tools/Build-Installer.ps1`; details in
+  [installer/README.md](../installer/README.md).
+- Registration stays in the DLLs; `ParityHevc.dll` gained `DllInstall` with a machine part
+  (as LocalSystem) and a user part, which Active Setup runs for every user at sign-in, so
+  Paint, Photos and saving HEIC work for all accounts, not only the installing one.
+- **Check:** the setup installs on a machine with the scripts' installation removed;
+  thumbnails, Photos, Paint (open and save), Photo Viewer and the Explorer rotate commands
+  work; a second user account works after signing in; uninstalling from Settings leaves no
+  files and restores the registry; installing a newer build over an older one works.
+- **Status.** Built: the MSI and bundle build without validation warnings; the MSI's
+  sequence and commands were checked in its tables; `DllInstall` user part and the HEIF
+  extension helper were run here. Open: the installation checks above (administrator).

@@ -46,18 +46,45 @@ STDAPI DllCanUnloadNow()
     return Module<InProc>::GetModule().GetObjectCount() == 0 ? S_OK : S_FALSE;
 }
 
+// Machine-wide (HKLM) and the registering user's (HKCU) parts together, for regsvr32 and tools/Install.ps1.
 STDAPI DllRegisterServer()
 try
 {
     const auto modulePath = wil::GetModuleFileNameW<std::wstring>(reinterpret_cast<HMODULE>(&__ImageBase));
     RETURN_IF_FAILED(parity::mft::RegisterDecoder(modulePath));
-    return parity::mft::RegisterEncoder(modulePath);
+    RETURN_IF_FAILED(parity::mft::RegisterEncoder(modulePath));
+    return parity::mft::RegisterUser();
 }
 CATCH_RETURN();
 
 STDAPI DllUnregisterServer()
 {
+    const HRESULT user = parity::mft::UnregisterUser();
     const HRESULT encoder = parity::mft::UnregisterEncoder();
     const HRESULT decoder = parity::mft::UnregisterDecoder();
-    return FAILED(decoder) ? decoder : encoder;
+    return FAILED(decoder) ? decoder : FAILED(encoder) ? encoder : user;
 }
+
+// One part at a time, for the installer: "regsvr32 /n /i:machine" registers the decoder and encoder
+// machine-wide (run elevated, also as LocalSystem), "regsvr32 /n /i:user" makes them the current user's
+// preferred HEVC decoder and encoder (run per user, by Active Setup at sign-in); /u undoes either.
+STDAPI DllInstall(BOOL install, PCWSTR commandLine)
+try
+{
+    const std::wstring part = commandLine != nullptr ? commandLine : L"";
+    if (_wcsicmp(part.c_str(), L"user") == 0)
+    {
+        return install ? parity::mft::RegisterUser() : parity::mft::UnregisterUser();
+    }
+    RETURN_HR_IF(E_INVALIDARG, _wcsicmp(part.c_str(), L"machine") != 0);
+    if (!install)
+    {
+        const HRESULT encoder = parity::mft::UnregisterEncoder();
+        const HRESULT decoder = parity::mft::UnregisterDecoder();
+        return FAILED(decoder) ? decoder : encoder;
+    }
+    const auto modulePath = wil::GetModuleFileNameW<std::wstring>(reinterpret_cast<HMODULE>(&__ImageBase));
+    RETURN_IF_FAILED(parity::mft::RegisterDecoder(modulePath));
+    return parity::mft::RegisterEncoder(modulePath);
+}
+CATCH_RETURN();

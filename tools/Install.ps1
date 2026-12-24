@@ -24,6 +24,18 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The setup (installer\, MSI) installs into the same folder; the scripts must not mix with it.
+function Test-MsiInstalled {
+    # Windows Installer keeps upgrade codes packed: each GUID part reversed, the last two bytewise.
+    $guid = '3216D4AC4036' + '4B0BA79F4D494B6ECF93'
+    $packed = (-join $guid.Substring(0, 8)[7..0]) + (-join $guid.Substring(8, 4)[3..0]) +
+        (-join $guid.Substring(12, 4)[3..0]) +
+        (-join (16..30 | Where-Object { $_ % 2 -eq 0 } | ForEach-Object { $guid[$_ + 1]; $guid[$_] }))
+    Test-Path "HKLM:\SOFTWARE\Classes\Installer\UpgradeCodes\$packed"
+}
+if (Test-MsiInstalled) {
+    throw 'Parity HEVC Extension is installed with its setup. Uninstall it from Settings > Apps instead.'
+}
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $buildDir = Join-Path $repoRoot "out\bin\x64\$Configuration"
 $installDir = Join-Path $env:ProgramFiles 'Parity HEVC Extension'

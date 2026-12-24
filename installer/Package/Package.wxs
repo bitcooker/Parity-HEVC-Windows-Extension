@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Parity HEVC Extension: per-machine MSI. Installs ParityHeif.dll (WIC decoder), ParityHevc.dll (Media
+  Foundation HEVC decoder and encoder) and ParityRotate.exe, and registers them through the DLLs' own
+  registration code, which keeps the logic in one place (Explorer handlers that restore what they replaced,
+  MFTRegister for Media Foundation):
+
+  - machine-wide, elevated (LocalSystem): regsvr32 ParityHeif.dll, regsvr32 /n /i:machine ParityHevc.dll;
+  - for the installing user, as that user: regsvr32 /n /i:user ParityHevc.dll (preferred HEVC decoder and
+    encoder in HKCU, which Paint, Photos and saving HEIC need);
+  - for every other user at their next sign-in: the same command through Active Setup.
+
+  Uninstalling reverses the machine-wide part and the installing user's part. Other users keep their
+  preferred-transform values; they name classes that no longer exist, which Media Foundation ignores.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Parity HEVC Extension" Manufacturer="Parity" Version="$(var.Version)"
+           UpgradeCode="{3216D4AC-4036-4B0B-A79F-4D494B6ECF93}" Scope="perMachine" Compressed="yes"
+           InstallerVersion="500">
+    <SummaryInformation Description="HEIC/HEIF and HEVC support for Windows (personal use)" />
+
+    <!-- The old version is removed completely before the new files are copied, so builds of the same
+         version can replace each other too. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" />
+
+    <!-- tools/Install.ps1 installs into the same folder without Windows Installer; its files have the same
+         versions, which Windows Installer would not replace. -->
+    <Property Id="SCRIPTINSTALLED">
+      <DirectorySearch Id="ScriptInstallFolder" Path="[ProgramFiles64Folder]Parity HEVC Extension" Depth="0">
+        <FileSearch Name="ParityHeif.dll" />
+      </DirectorySearch>
+    </Property>
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT SCRIPTINSTALLED"
+            Message="[ProductName] was installed with tools\Install.ps1. Remove it first with tools\Uninstall.ps1 (as administrator), then run this setup again." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Launch Condition="Installed OR VersionNT64" Message="[ProductName] needs 64-bit Windows." />
+    <!-- Windows reports 6.3 (603) to installers on Windows 8.1 and later, including Windows 10 and 11. -->
+    <Launch Condition="Installed OR VersionNT &gt;= 603" Message="[ProductName] needs Windows 10 or later." />
+
+    <Property Id="ARPCOMMENTS" Value="HEIC/HEIF decoding, HEVC video decoding and encoding for Windows." />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Parity HEVC Extension" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductFiles" Directory="INSTALLFOLDER">
+      <Component Id="ParityHeif" Bitness="always64">
+        <File Id="ParityHeif.dll" Source="$(var.BinDir)ParityHeif.dll" KeyPath="yes" />
+        <!-- Left by tools/Install.ps1 when it replaced a DLL that was in use. -->
+        <RemoveFile Id="OldDlls" Name="*.old" On="both" />
+      </Component>
+      <Component Id="ParityHevc" Bitness="always64">
+        <File Id="ParityHevc.dll" Source="$(var.BinDir)ParityHevc.dll" KeyPath="yes" />
+        <!-- Active Setup registers each user at their next sign-in (preferred HEVC decoder and encoder). -->
+        <RegistryKey Root="HKLM"
+                     Key="SOFTWARE\Microsoft\Active Setup\Installed Components\{A91AC39C-5CCD-4260-9DD6-AC907ABF834A}"
+                     ForceDeleteOnUninstall="yes">
+          <RegistryValue Type="string" Value="Parity HEVC Extension" />
+          <RegistryValue Name="StubPath" Type="string"
+                         Value="&quot;[System64Folder]regsvr32.exe&quot; /s /n /i:user &quot;[#ParityHevc.dll]&quot;" />
+          <!-- Changes with every version, so that each user is registered again after an upgrade. -->
+          <RegistryValue Name="Version" Type="string" Value="$(var.ActiveSetupVersion)" />
+          <RegistryValue Name="IsInstalled" Type="integer" Value="1" />
+        </RegistryKey>
+      </Component>
+      <Component Id="ParityRotate" Bitness="always64">
+        <File Id="ParityRotate.exe" Source="$(var.BinDir)ParityRotate.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="Parity HEVC Extension" Level="1">
+      <ComponentGroupRef Id="ProductFiles" />
+    </Feature>
+
+    <!-- Registration through the DLLs. Deferred actions see INSTALLFOLDER only through CustomActionData,
+         so the commands are set by immediate actions first. -->
+    <SetProperty Id="RegisterHeif" Before="RegisterHeif" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s &quot;[#ParityHeif.dll]&quot;" />
+    <SetProperty Id="RegisterHevcMachine" Before="RegisterHevcMachine" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /n /i:machine &quot;[#ParityHevc.dll]&quot;" />
+    <SetProperty Id="RegisterHevcUser" Before="RegisterHevcUser" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /n /i:user &quot;[#ParityHevc.dll]&quot;" />
+    <SetProperty Id="UnregisterHeif" Before="UnregisterHeif" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /u &quot;[#ParityHeif.dll]&quot;" />
+    <SetProperty Id="UnregisterHevcMachine" Before="UnregisterHevcMachine" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /u /n /i:machine &quot;[#ParityHevc.dll]&quot;" />
+    <SetProperty Id="UnregisterHevcUser" Before="UnregisterHevcUser" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /u /n /i:user &quot;[#ParityHevc.dll]&quot;" />
+    <SetProperty Id="RollbackHeif" Before="RollbackHeif" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /u &quot;[#ParityHeif.dll]&quot;" />
+    <SetProperty Id="RollbackHevcMachine" Before="RollbackHevcMachine" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /u /n /i:machine &quot;[#ParityHevc.dll]&quot;" />
+    <SetProperty Id="RollbackHevcUser" Before="RollbackHevcUser" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /u /n /i:user &quot;[#ParityHevc.dll]&quot;" />
+    <!-- Rollback of a removal registers again (the files come back with the rollback). -->
+    <SetProperty Id="ReregisterHeif" Before="ReregisterHeif" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s &quot;[#ParityHeif.dll]&quot;" />
+    <SetProperty Id="ReregisterHevcMachine" Before="ReregisterHevcMachine" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /n /i:machine &quot;[#ParityHevc.dll]&quot;" />
+    <SetProperty Id="ReregisterHevcUser" Before="ReregisterHevcUser" Sequence="execute"
+                 Value="&quot;[System64Folder]regsvr32.exe&quot; /s /n /i:user &quot;[#ParityHevc.dll]&quot;" />
+
+    <CustomAction Id="RegisterHeif" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64" Execute="deferred"
+                  Impersonate="no" Return="check" />
+    <CustomAction Id="RegisterHevcMachine" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="RegisterHevcUser" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64" Execute="deferred"
+                  Impersonate="yes" Return="ignore" />
+    <CustomAction Id="UnregisterHeif" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+    <CustomAction Id="UnregisterHevcMachine" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UnregisterHevcUser" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="RollbackHeif" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64" Execute="rollback"
+                  Impersonate="no" Return="ignore" />
+    <CustomAction Id="RollbackHevcMachine" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64"
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RollbackHevcUser" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64" Execute="rollback"
+                  Impersonate="yes" Return="ignore" />
+    <CustomAction Id="ReregisterHeif" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64" Execute="rollback"
+                  Impersonate="no" Return="ignore" />
+    <CustomAction Id="ReregisterHevcMachine" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64"
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="ReregisterHevcUser" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64" Execute="rollback"
+                  Impersonate="yes" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <!-- Removal (also of the old version during an upgrade), while the files are still there; each with
+           its rollback first. -->
+      <Custom Action="ReregisterHevcUser" Before="UnregisterHevcUser" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="UnregisterHevcUser" Before="ReregisterHevcMachine" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="ReregisterHevcMachine" Before="UnregisterHevcMachine" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="UnregisterHevcMachine" Before="ReregisterHeif" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="ReregisterHeif" Before="UnregisterHeif" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="UnregisterHeif" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot;" />
+
+      <!-- Installation and repair, once the files are in place. The rollbacks, first, only for a new
+           installation: a failed repair must not unregister a working one. -->
+      <Custom Action="RollbackHeif" After="InstallFiles" Condition="NOT Installed AND NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RegisterHeif" After="RollbackHeif" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RollbackHevcMachine" After="RegisterHeif"
+              Condition="NOT Installed AND NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RegisterHevcMachine" After="RollbackHevcMachine" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RollbackHevcUser" After="RegisterHevcMachine"
+              Condition="NOT Installed AND NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RegisterHevcUser" After="RollbackHevcUser" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

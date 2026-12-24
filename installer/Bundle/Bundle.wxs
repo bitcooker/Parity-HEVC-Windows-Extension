@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Parity HEVC Extension setup (Burn bundle):
+  1. Microsoft Visual C++ 2015-2022 Redistributable (x64), which the DLLs need, unless the same or a newer one is
+     installed already. Never removed with the extension: other programs share it.
+  2. ParityHevcExtension.msi.
+  3. ParitySetupHelper.exe (elevated, as the user who runs setup): installs Microsoft's HEIF Image Extension from the
+     Microsoft Store with winget when it is missing. Not vital: the WIC decoder works without it.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Bundle Name="Parity HEVC Extension" Manufacturer="Parity" Version="$(var.Version)"
+          UpgradeCode="{BAFB50D7-E686-4640-BC4D-09A9A5AA6BC1}">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl=""
+                                              ShowVersion="yes" SuppressOptionsUI="yes" />
+    </BootstrapperApplication>
+
+    <util:RegistrySearch Id="VcRedistInstalledSearch" Root="HKLM"
+                         Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Value="Installed"
+                         Result="value" Variable="VcRedistInstalled" Bitness="always64" />
+    <util:RegistrySearch Id="VcRedistMinorSearch" After="VcRedistInstalledSearch" Root="HKLM"
+                         Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Value="Minor"
+                         Result="value" Variable="VcRedistMinor" Bitness="always64" />
+    <util:RegistrySearch Id="VcRedistBuildSearch" After="VcRedistMinorSearch" Root="HKLM"
+                         Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Value="Bld"
+                         Result="value" Variable="VcRedistBuild" Bitness="always64" />
+
+    <Chain>
+      <ExePackage Id="VcRedist" DisplayName="Microsoft Visual C++ Redistributable (x64)"
+                  SourceFile="$(var.VcRedist)" Permanent="yes" Vital="yes" PerMachine="yes"
+                  InstallArguments="/install /quiet /norestart" RepairArguments="/repair /quiet /norestart"
+                  DetectCondition="VcRedistInstalled = 1 AND (VcRedistMinor &gt; $(var.VcRedistMinor) OR (VcRedistMinor = $(var.VcRedistMinor) AND VcRedistBuild &gt;= $(var.VcRedistBuild)))">
+        <ExitCode Value="1638" Behavior="success" />
+        <ExitCode Value="3010" Behavior="scheduleReboot" />
+      </ExePackage>
+
+      <MsiPackage Id="Package" SourceFile="$(var.Package.TargetPath)" Vital="yes" />
+
+      <ExePackage Id="HeifImageExtension" DisplayName="Microsoft HEIF Image Extension"
+                  SourceFile="$(var.BinDir)ParitySetupHelper.exe" Permanent="yes" Vital="no" PerMachine="yes"
+                  DetectCondition="false" InstallCondition="NOT WixBundleUninstall">
+        <ExitCode Value="1" Behavior="success" />
+      </ExePackage>
+    </Chain>
+  </Bundle>
+</Wix>

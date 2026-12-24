@@ -1,0 +1,24 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!-- Built by tools/Build-Installer.ps1, which passes ProductVersion, BinDir and VcRedist. -->
+  <PropertyGroup>
+    <OutputType>Bundle</OutputType>
+    <OutputName>ParityHevcExtensionSetup</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.0.0</ProductVersion>
+    <BinDir Condition="'$(BinDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\bin\x64\Release\</BinDir>
+    <!-- vc_redist.x64.exe from Visual Studio's redistributable folder, and its version 14.minor.build. -->
+    <VcRedist Condition="'$(VcRedist)' == ''"></VcRedist>
+    <VcRedistMinor Condition="'$(VcRedistMinor)' == ''">0</VcRedistMinor>
+    <VcRedistBuild Condition="'$(VcRedistBuild)' == ''">0</VcRedistBuild>
+    <DefineConstants>Version=$(ProductVersion);BinDir=$(BinDir);VcRedist=$(VcRedist);VcRedistMinor=$(VcRedistMinor);VcRedistBuild=$(VcRedistBuild)</DefineConstants>
+    <OutputPath>$(MSBuildThisFileDirectory)..\..\out\installer\</OutputPath>
+    <IntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\out\installer\obj\Bundle\</IntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Bal.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Package\Package.wixproj" />
+  </ItemGroup>
+</Project>
