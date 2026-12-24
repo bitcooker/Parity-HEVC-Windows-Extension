@@ -39,9 +39,11 @@ Consequences for the plan:
 
 ## Known limitations
 
-- **Read-only.** No HEIC encoding through WIC; Parity converts. Until phase 9, viewers
-  cannot save a rotation either: Photo Viewer reports that the rotation could not be
-  saved, and the file is left unchanged.
+- **Read-only until phases 9 and 10.** No HEIC encoding through WIC yet; Parity
+  converts. The Photos app's "Save as" HEIC writes an empty (0-byte) file without an
+  error message: Windows' built-in HEIF encoder needs Microsoft's HEVC encoder (phase
+  10). Viewers cannot save a rotation either: Photo Viewer reports that the rotation
+  could not be saved, and the file is left unchanged (phase 9).
 - **x64 only.** 32-bit programs and ARM64 Windows are not served.
 - **HEVC only.** AVIF and other HEIF codecs are not included (Windows' AV1 extension
   handles AVIF).

@@ -106,3 +106,33 @@ Can follow phase 4 directly; it does not depend on phases 5 to 8.
 - **Check:** rotating in Photo Viewer saves; the result decodes upright in our decoder,
   in libheif and in Parity; the HEVC data is byte-identical before and after; repeated
   rotation returns to the original; a failure part-way leaves the original intact.
+
+## Phase 10: Writing HEIC
+
+Can follow phase 6; it shares phase 9's safe writing. Saving from the Photos app is the
+goal: today "Save as" HEIC there writes an empty (0-byte) file, because Windows' built-in
+HEIF encoder needs the HEVC encoder from Microsoft's paid extension.
+
+- **First, trace who can be reached**, as phase 4 did for decoding: which encoder Photos'
+  "Save as" uses (WinRT `BitmapEncoder` with `HeifEncoderId`, or WIC by container), and
+  whether a third-party encoder registered for the HEIF container is ever chosen.
+  Windows' built-in codecs bypassed ours for decoding in Paint, so the same may happen
+  here. Present the findings and the options (a WIC encoder, a Media Foundation HEVC
+  encoder that Windows' own HEIF encoder accepts, or an Explorer "Convert to HEIC"
+  command) before building.
+- **WIC encoder** (`IWICBitmapEncoder`, `IWICBitmapFrameEncode`) for `.heic`: 8-bit
+  pictures from `32bppBGR`/`BGRA` (alpha as an auxiliary picture), quality from WIC's
+  `ImageQuality` option, ICC profile, EXIF and XMP (`IWICMetadataBlockWriter`),
+  orientation stored as HEIF transformations, an embedded thumbnail. libheif writes the
+  container.
+- **HEVC encoding:** the GPU's hardware encoder through Media Foundation (the reference
+  machine has *Intel Hardware H265 Encoder MFT*, shipped with the graphics driver, not
+  with Microsoft's extension), wrapped as a libheif encoder plugin; a software encoder
+  (x265 or kvazaar through libheif) for machines without one. Large pictures are coded
+  as grids of 512 x 512 tiles, as phones do.
+- Safe writing as in phase 9: the caller's stream receives a complete file or an error,
+  never a partial one.
+- **Check:** "Save as" HEIC from Photos (or the reachable path found above) writes a
+  file that decodes in our decoder, libheif, Parity and on an iPhone; quality at
+  default settings is visually lossless (PSNR against the source above 40 dB); EXIF
+  (date, camera, GPS) and the ICC profile survive; a 12-megapixel save takes under 2 s.
