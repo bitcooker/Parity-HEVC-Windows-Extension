@@ -13,7 +13,7 @@ Priorities: **M** must, **S** should, **C** could.
 | F5 | Explorer details (date taken, camera, exposure, GPS, dimensions) from EXIF and XMP | M |
 | F6 | Colour: embedded ICC profiles exposed to WIC; nclx-described pictures converted to sRGB | M |
 | F7 | Open in the classic Windows Photo Viewer and Paint | M |
-| F8 | Open in the modern Photos app | S (depends on phase 4 findings) |
+| F8 | Open in the modern Photos app | S (works; phase 4) |
 | F9 | Fast thumbnails: use the embedded HEIF thumbnail or scaled decoding instead of a full decode | S |
 | F10 | 10-bit pictures, delivered as 16-bit-per-channel WIC formats | S |
 | F11 | GPU (hardware) HEVC decoding, with software fallback | C |

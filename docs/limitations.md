@@ -2,11 +2,40 @@
 
 ## Open questions
 
-| Question | Why it matters | Answered in |
+| Question | Why it matters | Status |
 |---|---|---|
-| Does the modern Photos app use a third-party WIC decoder for HEIC while Microsoft's HEIF Image Extension is installed? | Photos is the default viewer. Third-party WIC decoders are reported to work in Photos for formats Microsoft does not decode itself; for HEIC, Microsoft's own decoder competes. The CopyTrans HEIC extension does not reach Photos on the reference machine. | Phase 4 |
-| Which decoder does WIC choose when two match a file? | Decides whether Explorer and other apps use ours or Microsoft's failing one. | Phases 2 and 4 |
-| Can a desktop-registered Media Foundation decoder serve packaged apps? | Decides whether phase 8 can help the Photos app. | Phase 4 |
+| Does the modern Photos app use a third-party WIC decoder for HEIC while Microsoft's HEIF Image Extension is installed? | Photos is the default viewer. | **Answered in phase 4: yes.** See findings. |
+| Which decoder does WIC choose when two match a file? | Decides whether Explorer and other apps use ours or Microsoft's failing one. | **Answered in phases 2 and 4.** See findings. |
+| Can a desktop-registered Media Foundation decoder serve packaged apps? | Paint decodes HEIC only with Microsoft's HEIF decoder, which needs an HEVC decoder in Media Foundation. | Open; phase 8 |
+
+## How apps choose a HEIC decoder (phase 4)
+
+Measured on the reference machine with Microsoft's HEIF Image Extension 1.2.70 installed
+and the HEVC Video Extensions not installed. A decoder is chosen in one of three ways:
+
+| Way | Used by | Result |
+|---|---|---|
+| WIC arbitration (`CreateDecoderFromFilename`/`FromStream`): every decoder whose pattern matches is asked `QueryCapability`; the one reporting the most capabilities wins | Explorer (thumbnails, properties), Photo Viewer, **Photos app**, most desktop programs | **Parity's decoder** |
+| WinRT `BitmapDecoder.CreateAsync(stream)`: also asks our decoder, then calls `GetContainerFormat` and, for the HEIF container, switches to Windows' built-in HEIF decoder | WinRT and UWP apps that use the generic call | Microsoft's decoder (fails) |
+| Explicit: `CreateDecoder(GUID_ContainerFormatHeif)` with any vendor, or WinRT `BitmapDecoder.HeifDecoderId` | **Paint** (for the pixels; it reads size and metadata through ours) | Microsoft's decoder (fails) |
+
+Built-in decoders are created inside WIC, not through COM, so registering our DLL under
+Microsoft's decoder CLSID (tested per user) has no effect. `Vendor` values
+(Microsoft, Microsoft built-in) and `ArbitrationPriority` make no difference either.
+
+Reporting a container format GUID of our own instead of `GUID_ContainerFormatHeif`
+(what CopyTrans does) makes WinRT's generic call keep our decoder; Paint still fails.
+It was not adopted: Explorer's metadata policies and apps that check for the HEIF
+container rely on the standard GUID, and Photos works without it.
+
+Consequences for the plan:
+
+- **Photos works** with the extension as it is: full-resolution pixels, metadata and the
+  colour profile come from our decoder (traced with an instrumented build).
+- **Paint** can only work through Microsoft's HEIF decoder, which needs an HEVC decoder
+  in Media Foundation: phase 8. Whether a desktop-registered MFT reaches packaged Paint
+  is phase 8's first question.
+- WinRT apps that use `BitmapDecoder.CreateAsync(stream)` behave like Paint.
 
 ## Known limitations
 

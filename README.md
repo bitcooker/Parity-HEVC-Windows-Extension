@@ -4,9 +4,9 @@ Native HEIC/HEIF support for Windows, without Microsoft's *HEVC Video Extensions
 
 Once installed, Windows components and apps that read images through the Windows
 Imaging Component (WIC) can open HEIC photos: File Explorer thumbnails, previews and
-details, the classic Windows Photo Viewer, Paint, and other WIC-based programs.
-Whether the modern **Photos** app uses it is an open question, which an early phase
-answers (see [docs/limitations.md](docs/limitations.md)).
+details, the **Photos** app, the classic Windows Photo Viewer, and other WIC-based
+programs. Paint is the exception: it insists on Microsoft's own HEIF decoder (see
+[docs/limitations.md](docs/limitations.md)).
 
 > **Personal use only.** This project is built for use on the author's own computer.
 > It contains an HEVC decoder, and HEVC is covered by patents. Do not distribute
@@ -14,17 +14,19 @@ answers (see [docs/limitations.md](docs/limitations.md)).
 
 ## Status
 
-Phase 3, Explorer. `ParityHeif.dll` decodes the primary picture of HEIC files through
+Phases 1 to 4 done. `ParityHeif.dll` decodes the primary picture of HEIC files through
 WIC (single pictures and grids, with rotation, mirroring and cropping applied, and ICC
 and nclx colour handling), exposes EXIF and XMP metadata for Explorer's Details columns,
-and serves thumbnails from the embedded HEIF thumbnail or a scaled decode.
+and serves thumbnails from the embedded HEIF thumbnail or a scaled decode. The Photos
+app uses it; Paint needs the optional phase 8.
 [docs/plan.md](docs/plan.md) lists the phases and the check that closes each one;
 [docs/limitations.md](docs/limitations.md) lists what is not handled yet.
+
 ## How it works
 
 ```mermaid
 flowchart LR
-    apps["Explorer, Photo Viewer, Paint, ...<br/>(and possibly Photos)"] --> wic["Windows Imaging Component"]
+    apps["Explorer, Photos, Photo Viewer, ..."] --> wic["Windows Imaging Component"]
     wic --> codec["ParityHeif.dll<br/>WIC decoder + metadata"]
     explorer["Explorer thumbnails and details"] --> builtin["Windows photo thumbnail and<br/>property handlers"] --> wic
     codec --> libheif["libheif (HEIF container)"] --> hevc["HEVC decoding:<br/>libde265 (software)<br/>D3D11 video (GPU, later)"]

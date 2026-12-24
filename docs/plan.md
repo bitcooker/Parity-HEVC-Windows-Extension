@@ -80,8 +80,12 @@ in phase 4, before the optional work.
 ## Phase 8: Video (optional)
 
 - A Media Foundation HEVC decoder (`IMFTransform`) so that Microsoft's HEIF extension
-  and video players work. Depends on the phase 4 findings about packaged apps.
-- **Check:** HEVC videos play in Media Player; Microsoft's HEIF extension decodes photos.
+  and video players work. Phase 4 found that Paint (and WinRT apps using
+  `BitmapDecoder.CreateAsync`) decode HEIC only through Microsoft's HEIF decoder, so this
+  is also the only way to reach them; first check that a desktop-registered MFT is
+  visible to packaged Paint.
+- **Check:** HEVC videos play in Media Player; Microsoft's HEIF extension decodes photos;
+  Paint opens HEIC.
 
 ## Phase 9: Lossless rotation
 
