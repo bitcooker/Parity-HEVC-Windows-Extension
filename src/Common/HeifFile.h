@@ -85,6 +85,9 @@ namespace parity::heif
 
         HeifFile() = default;
 
+        // 'quiet' leaves out the FileOpened event, for probing.
+        static std::shared_ptr<HeifFile> OpenFile(IStream* stream, const Limits& limits, HevcDecoder decoder, bool quiet);
+
         // Throws for a failed libheif call; reports stream failures as ReadFailed rather than bad data.
         void Check(const heif_error& error) const;
 
@@ -141,6 +144,12 @@ namespace parity::heif
         [[nodiscard]] bool IsHdr() const noexcept
         {
             return hdr_;
+        }
+
+        // True when the picture is a grid of separately coded tiles.
+        [[nodiscard]] bool IsGrid() const noexcept
+        {
+            return isGrid_;
         }
 
         // The EXIF data as a TIFF structure, with the orientation set to 1 because the decoded pixels

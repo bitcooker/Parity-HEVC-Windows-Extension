@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 struct heif_decoder_plugin;
@@ -23,4 +24,9 @@ namespace parity::heif
 
     // Process-wide counts, for tests and diagnostics.
     [[nodiscard]] HardwareDecodingStatistics GetHardwareDecodingStatistics() noexcept;
+
+    // Calls 'observer' with the data of every coded picture the plugin receives, before decoding; for
+    // collecting fuzzing seeds (DecodeBench --dump-hevc). Not thread-safe to change while decoding.
+    using DecoderInputObserver = void (*)(const uint8_t* data, size_t size);
+    void SetDecoderInputObserver(DecoderInputObserver observer) noexcept;
 }

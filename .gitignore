@@ -17,6 +17,7 @@ x64/
 
 # vcpkg
 /vcpkg_installed/
+/vcpkg_installed_asan/
 
 # Private test photos
 /samples/*
@@ -26,3 +27,4 @@ x64/
 /fuzz/corpus/
 /fuzz/crashes/
 *.etl
+

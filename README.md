@@ -60,6 +60,8 @@ tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the 
 tests/data/          generated test pictures (tools/New-TestImages.ps1)
 tests/Tools/HeifMux/ wraps raw HEVC into HEIF, for test pictures Parity cannot make
 tests/Tools/DecodeBench/ compares and times GPU and CPU decoding
+tests/Fuzz/          libFuzzer targets (tools/Fuzz.ps1)
+triplets/            vcpkg triplet for the AddressSanitizer build of the dependencies
 tools/               install, uninstall and diagnostic scripts
 samples/             local test images (not committed)
 docs/                documentation

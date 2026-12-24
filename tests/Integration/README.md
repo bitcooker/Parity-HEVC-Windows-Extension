@@ -27,3 +27,14 @@ Two other modes:
   also shows the embedded thumbnail's size.
 - `--thumbnail N` times a thumbnail of N pixels (longest side) through WIC's scaler, the
   way Explorer requests them; with `--png` it saves them.
+
+If the program ends through `std::terminate`, it prints the exception and the stack.
+
+## Test-LowMemory.ps1
+
+Runs `WicDecodeCheck` (or `DecodeBench`) in a job object that caps the process's memory,
+once per limit, and reports any run that crashes or hangs instead of failing cleanly:
+
+```powershell
+tests\Integration\Test-LowMemory.ps1 samples, tests\data -LimitsMB 64, 128, 256, 512, 1024
+```

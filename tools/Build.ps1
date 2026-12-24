@@ -21,11 +21,18 @@ param(
     [switch] $Test,
 
     # Rebuild everything instead of building incrementally.
-    [switch] $Rebuild
+    [switch] $Rebuild,
+
+    # AddressSanitizer build of everything, with libheif and libde265 instrumented too (Release only,
+    # output in out\bin\x64\Release-asan). The first one builds the dependencies, which takes minutes.
+    [switch] $Sanitize
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
+if ($Sanitize -and $Configuration -ne 'Release') {
+    throw '-Sanitize builds Release only.'
+}
 
 function Find-MSBuild {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -43,15 +50,26 @@ function Find-MSBuild {
 
 $msbuild = Find-MSBuild
 $target = if ($Rebuild) { 'Rebuild' } else { 'Build' }
+$sanitizeArgs = if ($Sanitize) { @('-p:ParitySanitize=true') } else { @() }
 
 & $msbuild (Join-Path $repoRoot 'ParityHevcExtension.sln') `
-    "-t:$target" "-p:Configuration=$Configuration" '-p:Platform=x64' `
+    "-t:$target" "-p:Configuration=$Configuration" '-p:Platform=x64' $sanitizeArgs `
     -m -nologo -verbosity:minimal
 if ($LASTEXITCODE -ne 0) {
     throw "Build failed with exit code $LASTEXITCODE."
 }
 
-$outDir = Join-Path $repoRoot "out\bin\x64\$Configuration"
+$outDir = Join-Path $repoRoot "out\bin\x64\$Configuration$(if ($Sanitize) { '-asan' })"
+if ($Sanitize) {
+    # The sanitized programs load the AddressSanitizer runtime from their own folder.
+    $vcRoot = Join-Path (Split-Path $msbuild -Parent) '..\..\..\..\VC\Tools\MSVC'
+    $runtime = Get-ChildItem $vcRoot -Directory | Sort-Object Name | Select-Object -Last 1 |
+        ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\clang_rt.asan_dynamic-x86_64.dll' }
+    $target = Join-Path $outDir (Split-Path $runtime -Leaf)
+    if (-not (Test-Path $target) -or (Get-Item $runtime).LastWriteTimeUtc -ne (Get-Item $target).LastWriteTimeUtc) {
+        Copy-Item $runtime $outDir  # skipped while a fuzzer or test holds the same version open
+    }
+}
 Write-Host "Built $(Join-Path $outDir 'ParityHeif.dll')"
 
 if ($Test) {

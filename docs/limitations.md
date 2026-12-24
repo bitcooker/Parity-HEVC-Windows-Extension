@@ -64,6 +64,11 @@ Consequences for the plan:
   handle; set `HardwareDecoding` to 0 (see [architecture.md](architecture.md)) to keep
   everything on the CPU.
 - **Not distributable.** See [legal.md](legal.md).
+- **Memory exhaustion.** When memory runs out, decodes fail with `E_OUTOFMEMORY` and the
+  host keeps running. At the very edge, when not even a thread's stack can grow, Windows
+  ends the process with a stack overflow; that affects every program and cannot be
+  handled. GPU decoding is skipped with less than about 512 MB of headroom, because the
+  graphics driver may end the process when it runs out of memory itself.
 
 
 Behaviour worth knowing:

@@ -9,6 +9,7 @@
 //   --metadata  dumps metadata as Parity's and Microsoft's HEIF decoders expose it, instead of decoding
 
 #include <windows.h>
+#include <dbghelp.h>
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <wincodecsdk.h>
@@ -16,10 +17,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <string>
+#include <typeinfo>
 #include <vector>
 
 #include <libheif/heif.h>
@@ -462,7 +465,7 @@ namespace
 
     // Times a thumbnail of the given size (longest side) through WIC's scaler on Parity's frame, the
     // way Explorer requests thumbnails; the scaler uses IWICBitmapSourceTransform when available.
-    void TimeThumbnail(IWICImagingFactory* factory, HMODULE codec, const fs::path& path, UINT size,
+    bool TimeThumbnail(IWICImagingFactory* factory, HMODULE codec, const fs::path& path, UINT size,
                        const std::optional<fs::path>& pngFolder)
     {
         const auto getClassObject =
@@ -480,16 +483,22 @@ namespace
         if (FAILED(hr))
         {
             std::printf("  thumbnail failed: %s\n", HResultText(hr).c_str());
-            return;
+            return false;
         }
         const double scale = double(size) / std::max(width, height);
         const UINT targetWidth = std::max(1u, UINT(width * scale + 0.5));
         const UINT targetHeight = std::max(1u, UINT(height * scale + 0.5));
         wil::com_ptr<IWICBitmapScaler> scaler;
+        wil::com_ptr<IWICFormatConverter> converter;
         std::vector<uint8_t> pixels(size_t(targetWidth) * targetHeight * 4);
         hr = factory->CreateBitmapScaler(&scaler);
         if (SUCCEEDED(hr)) hr = scaler->Initialize(frame.get(), targetWidth, targetHeight, WICBitmapInterpolationModeFant);
-        if (SUCCEEDED(hr)) hr = scaler->CopyPixels(nullptr, targetWidth * 4, UINT(pixels.size()), pixels.data());
+        // 10-bit and HDR pictures scale in 64-bit formats.
+        if (SUCCEEDED(hr)) hr = factory->CreateFormatConverter(&converter);
+        if (SUCCEEDED(hr))
+            hr = converter->Initialize(scaler.get(), GUID_WICPixelFormat32bppBGR, WICBitmapDitherTypeNone, nullptr, 0,
+                                       WICBitmapPaletteTypeCustom);
+        if (SUCCEEDED(hr)) hr = converter->CopyPixels(nullptr, targetWidth * 4, UINT(pixels.size()), pixels.data());
         std::printf("  thumbnail %ux%u in %.0f ms%s\n", targetWidth, targetHeight, MillisecondsSince(start),
                     SUCCEEDED(hr) ? "" : (" FAILED " + HResultText(hr)).c_str());
         if (SUCCEEDED(hr) && pngFolder)
@@ -497,6 +506,7 @@ namespace
             const Bitmap bitmap{targetWidth, targetHeight, std::move(pixels)};
             SavePng(factory, bitmap, *pngFolder / (path.stem().wstring() + L"-thumbnail.png"));
         }
+        return SUCCEEDED(hr);
     }
 
     // Checks one file; returns false when Parity's decode fails or differs from the reference.
@@ -506,8 +516,7 @@ namespace
         std::printf("%s\n", Narrow(path.wstring()).c_str());
         if (thumbnailSize > 0)
         {
-            TimeThumbnail(factory, codec, path, thumbnailSize, pngFolder);
-            return true;
+            return TimeThumbnail(factory, codec, path, thumbnailSize, pngFolder);
         }
         if (metadata)
         {
@@ -601,11 +610,67 @@ namespace
         }
         return ok;
     }
+
+    // Prints why the process is about to end and where, so that crashes in low-memory and fuzzing runs
+    // can be traced without a debugger.
+    void PrintStack()
+    {
+        void* frames[48];
+        const USHORT count = CaptureStackBackTrace(1, ARRAYSIZE(frames), frames, nullptr);
+        const HANDLE process = GetCurrentProcess();
+        const bool symbols = SymInitialize(process, nullptr, TRUE) != FALSE;
+        alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256];
+        auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
+        for (USHORT i = 0; i < count; ++i)
+        {
+            symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+            symbol->MaxNameLen = 255;
+            DWORD64 displacement = 0;
+            HMODULE module = nullptr;
+            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCWSTR>(frames[i]), &module);
+            wchar_t moduleName[MAX_PATH] = L"?";
+            GetModuleFileNameW(module, moduleName, MAX_PATH);
+            if (symbols && SymFromAddr(process, reinterpret_cast<DWORD64>(frames[i]), &displacement, symbol))
+            {
+                std::fprintf(stderr, "  %ls!%s+0x%llx\n", PathFindFileNameW(moduleName), symbol->Name, displacement);
+            }
+            else
+            {
+                std::fprintf(stderr, "  %ls!%p\n", PathFindFileNameW(moduleName), frames[i]);
+            }
+        }
+    }
+
+    [[noreturn]] void OnTerminate()
+    {
+        std::fprintf(stderr, "\nstd::terminate called");
+        try
+        {
+            if (const auto exception = std::current_exception())
+            {
+                std::rethrow_exception(exception);
+            }
+        }
+        catch (const std::exception& error)
+        {
+            std::fprintf(stderr, ": %s: %s", typeid(error).name(), error.what());
+        }
+        catch (...)
+        {
+            std::fprintf(stderr, ": unknown exception");
+        }
+        std::fprintf(stderr, "\n");
+        PrintStack();
+        std::fflush(stderr);
+        std::abort();
+    }
 }
 
 int wmain(int argc, wchar_t** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    std::set_terminate(OnTerminate);
     std::optional<fs::path> pngFolder;
     bool metadata = false;
     UINT thumbnailSize = 0;
@@ -662,7 +727,16 @@ int wmain(int argc, wchar_t** argv)
     int failures = 0;
     for (const auto& file : files)
     {
-        failures += Check(factory.get(), codec.get(), file, pngFolder, metadata, thumbnailSize) ? 0 : 1;
+        try
+        {
+            failures += Check(factory.get(), codec.get(), file, pngFolder, metadata, thumbnailSize) ? 0 : 1;
+        }
+        catch (const std::bad_alloc&)
+        {
+            // This program's own buffers, under tests/Integration/Test-LowMemory.ps1.
+            std::printf("  out of memory in WicDecodeCheck\n");
+            ++failures;
+        }
     }
     std::printf("\nChecked %zu file(s), %d failed.\n", files.size(), failures);
 

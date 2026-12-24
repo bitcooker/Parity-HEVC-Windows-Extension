@@ -7,6 +7,7 @@
 #include <wil/result.h>
 
 #include "Common/HeifError.h"
+#include "Common/Tracing.h"
 
 namespace parity::wic
 {
@@ -18,6 +19,9 @@ namespace parity::wic
         }
         catch (const heif::Error& error)
         {
+            TraceLoggingWrite(g_parityProvider, "CallFailed", TraceLoggingString("heif", "Exception"),
+                              TraceLoggingInt32(static_cast<int>(error.Kind()), "Kind"),
+                              TraceLoggingString(error.what(), "Message"));
             switch (error.Kind())
             {
             case heif::ErrorKind::NotHevcHeif:
@@ -42,10 +46,18 @@ namespace parity::wic
         }
         catch (const std::bad_alloc&)
         {
+            TraceLoggingWrite(g_parityProvider, "CallFailed", TraceLoggingString("bad_alloc", "Exception"));
             return E_OUTOFMEMORY;
+        }
+        catch (const std::exception& error)
+        {
+            TraceLoggingWrite(g_parityProvider, "CallFailed", TraceLoggingString("std", "Exception"),
+                              TraceLoggingString(error.what(), "Message"));
+            return E_UNEXPECTED;
         }
         catch (...)
         {
+            TraceLoggingWrite(g_parityProvider, "CallFailed", TraceLoggingString("unknown", "Exception"));
             return E_UNEXPECTED;
         }
     }

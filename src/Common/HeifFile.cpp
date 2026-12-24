@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <string_view>
 #include <thread>
@@ -18,6 +19,7 @@
 #include "Parallel.h"
 #include "Scaling.h"
 #include "StreamReader.h"
+#include "Tracing.h"
 
 namespace parity::heif
 {
@@ -25,6 +27,11 @@ namespace parity::heif
     {
         constexpr uint32_t kDerivedImageReference = heif_fourcc('d', 'i', 'm', 'g');
         constexpr int kMaxDerivationDepth = 4;
+
+        double MillisecondsSince(std::chrono::steady_clock::time_point start)
+        {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        }
 
         template <typename T>
         T MinLimit(T current, T requested)
@@ -159,6 +166,11 @@ namespace parity::heif
 
     std::shared_ptr<HeifFile> HeifFile::Open(IStream* stream, const Limits& limits, HevcDecoder decoder)
     {
+        return OpenFile(stream, limits, decoder, false);
+    }
+
+    std::shared_ptr<HeifFile> HeifFile::OpenFile(IStream* stream, const Limits& limits, HevcDecoder decoder, bool quiet)
+    {
         std::shared_ptr<HeifFile> file(new HeifFile());
         file->limits_ = limits;
         file->decoder_ = decoder;
@@ -249,6 +261,21 @@ namespace parity::heif
             (void)owned.release(); // the HeifPicture owns the handle now
             file->pictures_.push_back(std::move(picture));
         }
+        if (file->pictures_.empty())
+        {
+            throw Error(ErrorKind::InvalidData, "no primary picture");
+        }
+        const HeifPicture& primary = *file->pictures_.front();
+        if (!quiet)
+        {
+            TraceLoggingWrite(g_parityProvider, "FileOpened", TraceLoggingUInt64(file->pictures_.size(), "Pictures"),
+                          TraceLoggingUInt32(primary.Width(), "Width"), TraceLoggingUInt32(primary.Height(), "Height"),
+                          TraceLoggingBool(primary.IsGrid(), "Grid"),
+                          TraceLoggingUInt32(static_cast<uint32_t>(primary.Layout()), "Layout"),
+                          TraceLoggingBool(primary.IsHdr(), "Hdr"), TraceLoggingBool(!primary.IccProfile().empty(), "Icc"),
+                          TraceLoggingBool(!primary.Exif().empty(), "Exif"),
+                          TraceLoggingBool(primary.ThumbnailWidth() > 0, "Thumbnail"));
+        }
         return file;
     }
 
@@ -256,7 +283,7 @@ namespace parity::heif
     {
         try
         {
-            return Open(stream) != nullptr;
+            return OpenFile(stream, {}, HevcDecoder::Automatic, true) != nullptr;
         }
         catch (...)
         {
@@ -502,6 +529,7 @@ namespace parity::heif
     Picture HeifPicture::DecodeHandle(heif_image_handle* handle, uint32_t width, uint32_t height, PixelLayout layout,
                                       int codecThreads)
     {
+        const auto start = std::chrono::steady_clock::now();
         const std::unique_ptr<heif_decoding_options, decltype(&heif_decoding_options_free)> options(
             heif_decoding_options_alloc(), &heif_decoding_options_free);
         if (!options)
@@ -599,11 +627,18 @@ namespace parity::heif
                 }
             }
         });
+        TraceLoggingWrite(g_parityProvider, "PictureDecoded",
+                          TraceLoggingString(handle == thumbnail_ ? "thumbnail" : "full", "Kind"),
+                          TraceLoggingUInt32(width, "Width"), TraceLoggingUInt32(height, "Height"),
+                          TraceLoggingUInt32(static_cast<uint32_t>(layout), "Layout"),
+                          TraceLoggingString(options->decoder_id, "Decoder"),
+                          TraceLoggingFloat64(MillisecondsSince(start), "Milliseconds"));
         return picture;
     }
 
     std::optional<Picture> HeifPicture::DecodeDownscaled(uint32_t width, uint32_t height)
     {
+        const auto start = std::chrono::steady_clock::now();
         if (layout_ != PixelLayout::Bgrx8 || hdr_)
         {
             return std::nullopt;
@@ -732,6 +767,11 @@ namespace parity::heif
         {
             converter->ConvertBgrx(picture.pixels.data(), size_t{width} * height);
         }
+        TraceLoggingWrite(g_parityProvider, "PictureDecoded", TraceLoggingString("downscaled", "Kind"),
+                          TraceLoggingUInt32(width, "Width"), TraceLoggingUInt32(height, "Height"),
+                          TraceLoggingUInt32(static_cast<uint32_t>(PixelLayout::Bgrx8), "Layout"),
+                          TraceLoggingString(options->decoder_id, "Decoder"),
+                          TraceLoggingFloat64(MillisecondsSince(start), "Milliseconds"));
         return picture;
     }
 }

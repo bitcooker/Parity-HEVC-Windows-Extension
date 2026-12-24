@@ -21,6 +21,17 @@
     <VcpkgUseStatic>true</VcpkgUseStatic>
     <VcpkgUseMD>true</VcpkgUseMD>
   </PropertyGroup>
+
+  <!-- Sanitized build (tools/Build.ps1 -Sanitize, tools/Fuzz.ps1): AddressSanitizer and libFuzzer's
+       coverage instrumentation, also in libheif and libde265 through an own triplet and install folder.
+       Release only; output goes to out\bin\x64\Release-asan. -->
+  <PropertyGroup Condition="'$(ParitySanitize)' == 'true'">
+    <OutDir>$(RepoRoot)out\bin\$(Platform)\$(Configuration)-asan\</OutDir>
+    <IntDir>$(RepoRoot)out\obj\$(Platform)\$(Configuration)-asan\$(MSBuildProjectName)\</IntDir>
+    <VcpkgInstalledDir>$(RepoRoot)vcpkg_installed_asan\</VcpkgInstalledDir>
+    <VcpkgTriplet>x64-windows-asan-static-md</VcpkgTriplet>
+    <VcpkgAdditionalInstallOptions>--overlay-triplets=$(RepoRoot)triplets</VcpkgAdditionalInstallOptions>
+  </PropertyGroup>
   <Import Project="$(VcpkgRoot)\scripts\buildsystems\msbuild\vcpkg.props"
           Condition="Exists('$(VcpkgRoot)\scripts\buildsystems\msbuild\vcpkg.props')" />
 
@@ -72,6 +83,18 @@
     <Link>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(ParitySanitize)' == 'true'">
+    <ClCompile>
+      <AdditionalOptions>/fsanitize=address /fsanitize-coverage=inline-8bit-counters /fsanitize-coverage=edge /fsanitize-coverage=trace-cmp /fsanitize-coverage=trace-div %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>PARITY_SANITIZE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <AdditionalOptions>/INFERASANLIBS %(AdditionalOptions)</AdditionalOptions>
+      <!-- The coverage runtime; fuzz targets get it with libFuzzer (/fsanitize=fuzzer). -->
+      <AdditionalDependencies Condition="'$(ParityFuzzTarget)' != 'true'">sancov.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
 </Project>

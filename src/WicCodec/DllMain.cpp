@@ -9,6 +9,7 @@
 #include <wrl/module.h>
 
 #include "Common/D3d11HevcDecoder.h"
+#include "Common/Tracing.h"
 #include "HeifDecoder.h"
 #include "Registration.h"
 
@@ -20,11 +21,17 @@ using parity::wic::HeifDecoder;
 
 CoCreatableClass(HeifDecoder);
 
-BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void* /*reserved*/)
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void* reserved)
 {
     if (reason == DLL_PROCESS_ATTACH)
     {
         DisableThreadLibraryCalls(instance);
+        parity::tracing::Register();
+    }
+    else if (reason == DLL_PROCESS_DETACH && reserved == nullptr)
+    {
+        // Unloaded, not process exit: the provider's callback must not outlive the DLL.
+        parity::tracing::Unregister();
     }
     return TRUE;
 }

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared settings of the libFuzzer targets, imported after Microsoft.Cpp.props. They are built by
+     tools/Fuzz.ps1 (or with -p:ParitySanitize=true), not by the normal solution build. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(RepoRoot)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/fsanitize=fuzzer %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <AdditionalDependencies>shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(RepoRoot)src\Common\Common.vcxproj">
+      <Project>{4E2C5B9A-7D31-4F0E-9A6B-2C8D1E3F5A70}</Project>
+      <AdditionalProperties>ParitySanitize=true</AdditionalProperties>
+    </ProjectReference>
+  </ItemGroup>
+</Project>

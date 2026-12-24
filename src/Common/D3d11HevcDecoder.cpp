@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <psapi.h>
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
 #include <dxva.h>
@@ -15,6 +16,8 @@
 #include <optional>
 #include <thread>
 #include <vector>
+
+#include "Tracing.h"
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -37,6 +40,39 @@ namespace parity::gpu
         uint32_t Align(uint32_t value)
         {
             return (value + kSurfaceAlignment - 1) / kSurfaceAlignment * kSurfaceAlignment;
+        }
+
+        // Intel's driver, and perhaps others, ends the process when it runs out of memory while setting up
+        // video decoding, which no error handling here can catch. So the GPU is used only when the system,
+        // and the process's job if it has a memory limit, have clear room left; otherwise libde265 decodes
+        // and fails cleanly if memory really is gone.
+        bool HasMemoryHeadroom(uint32_t surfaceWidth, uint32_t surfaceHeight, bool tenBit)
+        {
+            constexpr uint64_t kMargin = 512ull << 20;
+            // Decoder surface and its CPU copy, 4:2:0.
+            const uint64_t surfaces = uint64_t{surfaceWidth} * surfaceHeight * 3 / 2 * (tenBit ? 2 : 1) * 2;
+            const uint64_t needed = surfaces + kMargin;
+
+            MEMORYSTATUSEX status{};
+            status.dwLength = sizeof(status);
+            if (GlobalMemoryStatusEx(&status) && status.ullAvailPageFile < needed)
+            {
+                return false;
+            }
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION job{};
+            if (QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation, &job, sizeof(job), nullptr) &&
+                (job.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY) != 0)
+            {
+                PROCESS_MEMORY_COUNTERS_EX counters{};
+                if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                                         sizeof(counters)) &&
+                    (counters.PrivateUsage >= job.ProcessMemoryLimit ||
+                     job.ProcessMemoryLimit - counters.PrivateUsage < needed))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         bool IsDeviceLost(HRESULT hr)
@@ -119,6 +155,10 @@ namespace parity::gpu
             }
             device->main10 =
                 SupportsProfile(device->videoDevice.Get(), D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10, DXGI_FORMAT_P010);
+            TraceLoggingWrite(g_parityProvider, "GpuDeviceCreated", TraceLoggingWideString(description.Description, "Adapter"),
+                              TraceLoggingHexUInt32(description.VendorId, "VendorId"),
+                              TraceLoggingHexUInt32(description.DeviceId, "DeviceId"),
+                              TraceLoggingBool(device->main10, "Main10"));
             ComPtr<ID3D11Multithread> multithread;
             if (SUCCEEDED(device->context.As(&multithread)))
             {
@@ -151,6 +191,7 @@ namespace parity::gpu
                                                 : factory->EnumAdapters1(index, &adapter);
                 if (FAILED(hr))
                 {
+                    TraceLoggingWrite(g_parityProvider, "GpuUnavailable");
                     return nullptr;
                 }
                 if (auto device = TryAdapter(adapter.Get()))
@@ -709,6 +750,11 @@ namespace parity::gpu
         std::shared_ptr<Device> device;
         try
         {
+            if (!HasMemoryHeadroom(Align(picture.sps.width), Align(picture.sps.height), picture.sps.bitDepthLuma > 8))
+            {
+                reason = "low memory";
+                return false;
+            }
             device = service.GetDevice();
             if (!device)
             {
@@ -742,6 +788,8 @@ namespace parity::gpu
             if (device && (IsDeviceLost(failure.hr) || IsDeviceLost(device->device->GetDeviceRemovedReason())))
             {
                 service.DeviceLost(device);
+                TraceLoggingWrite(g_parityProvider, "GpuDeviceLost", TraceLoggingString(failure.what, "Step"),
+                                  TraceLoggingHResult(failure.hr, "Result"));
                 reason += " (device lost)";
             }
         }

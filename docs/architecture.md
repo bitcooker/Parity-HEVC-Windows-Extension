@@ -107,6 +107,40 @@ thin COM layer: it translates WIC calls into `Common` calls, and exceptions into
 - No global state except libheif initialisation (once per process, which also registers
   the GPU plugin), the GPU device with its decoder pool, and the TraceLogging provider.
 
+## Diagnostics
+
+The DLL writes TraceLogging (ETW) events under the provider `Parity.HevcExtension`
+(`{397fcabf-59de-5b48-244b-aa2307f3a1b9}`), registered while the DLL is loaded.
+`tools/Trace.ps1` records and prints them. They hold sizes, timings, decoders and error
+reasons, never file names or picture contents.
+
+| Event | Fields |
+|---|---|
+| `FileOpened` | pictures, size, grid, pixel layout, HDR, ICC, EXIF, embedded thumbnail |
+| `PictureDecoded` | kind (full, thumbnail, downscaled), size, layout, decoder, milliseconds |
+| `CallFailed` | a COM method failed: exception type, error kind, message |
+| `GpuFallback` | a coded picture went to libde265 instead of the GPU, and why |
+| `GpuDeviceCreated`, `GpuUnavailable`, `GpuDeviceLost` | adapter, vendor and device id, Main 10 support |
+
+`QueryCapability` probes write no events; WIC calls it for every file it considers.
+
+## Hardening
+
+- **Fuzzing.** libFuzzer targets in `tests/Fuzz` cover the whole decode path on any input
+  (`FuzzHeifFile`: libheif, libde265, metadata, colour, scaling), the GPU path's HEVC
+  parser (`FuzzHevcBitstream`) and the metadata rewriting (`FuzzMetadata`). They are built
+  with AddressSanitizer, with libheif and libde265 instrumented too through the vcpkg
+  triplet in `triplets/`.
+- **AddressSanitizer.** `tools/Build.ps1 -Sanitize -Test` runs the unit tests, including
+  the COM layer and the GPU path, under ASan; `WicDecodeCheck` from `Release-asan` does the
+  same for real photos.
+- **Application Verifier.** `tools/Run-AppVerifier.ps1` runs the unit tests and
+  `WicDecodeCheck` with heap, handle, lock and other checks.
+- **Low memory.** Allocation failures become `E_OUTOFMEMORY` at the COM boundary.
+  `tests/Integration/Test-LowMemory.ps1` decodes photos under memory caps from 48 MB to
+  1.5 GB. The GPU is used only with clear memory headroom, because Intel's driver ends
+  the process when it runs out of memory itself.
+
 ## Hardware decoding
 
 Direct3D 11 Video (DXVA) is the vendor-neutral, Microsoft-recommended way to use a GPU's

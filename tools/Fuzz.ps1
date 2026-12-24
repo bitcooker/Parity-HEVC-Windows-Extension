@@ -1,0 +1,134 @@
+#Requires -Version 7
+<#
+.SYNOPSIS
+    Builds the libFuzzer targets with AddressSanitizer and fuzzes them.
+
+.DESCRIPTION
+    Targets (tests/Fuzz):
+      FuzzHeifFile       any input as a HEIF file: open, metadata, thumbnail, decode, scaling (libheif and
+                         libde265 are instrumented too)
+      FuzzHevcBitstream  the HEVC header parser of the GPU path
+      FuzzMetadata       EXIF and XMP orientation rewriting
+
+    The corpora live in fuzz\corpus\<target> and grow from run to run; on the first run they are seeded
+    from tests\data, the first 64 KB of the photos in samples\, and the HEVC decoder input of both.
+    Crashes, leaks and timeouts are written to fuzz\crashes\<target>. Both folders are not committed.
+
+.EXAMPLE
+    tools/Fuzz.ps1 -Minutes 10               # each target for 10 minutes, one after the other
+    tools/Fuzz.ps1 -Target FuzzHeifFile -Hours 24 -Workers 6
+    tools/Fuzz.ps1 -Reproduce fuzz\crashes\FuzzHeifFile\crash-1234
+#>
+[CmdletBinding(DefaultParameterSetName = 'Fuzz')]
+param(
+    [Parameter(ParameterSetName = 'Fuzz')]
+    [ValidateSet('All', 'FuzzHeifFile', 'FuzzHevcBitstream', 'FuzzMetadata')]
+    [string] $Target = 'All',
+
+    [Parameter(ParameterSetName = 'Fuzz')]
+    [double] $Minutes = 5,
+
+    [Parameter(ParameterSetName = 'Fuzz')]
+    [double] $Hours = 0,
+
+    # Parallel fuzzing processes per target.
+    [Parameter(ParameterSetName = 'Fuzz')]
+    [int] $Workers = 1,
+
+    # Skip building.
+    [switch] $NoBuild,
+
+    # Runs one input (a crash file) through the target named by its folder.
+    [Parameter(ParameterSetName = 'Reproduce', Mandatory)]
+    [string] $Reproduce
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path $PSScriptRoot -Parent
+$outDir = Join-Path $repoRoot 'out\bin\x64\Release-asan'
+$targets = 'FuzzHeifFile', 'FuzzHevcBitstream', 'FuzzMetadata'
+
+if (-not $NoBuild) {
+    & (Join-Path $PSScriptRoot 'Build.ps1') -Sanitize
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $msbuild = & $vswhere -latest -products * -find 'MSBuild\Current\Bin\amd64\MSBuild.exe' | Select-Object -First 1
+    foreach ($name in $targets) {
+        & $msbuild (Join-Path $repoRoot "tests\Fuzz\$name\$name.vcxproj") -p:Configuration=Release -p:Platform=x64 `
+            -m -nologo -verbosity:minimal
+        if ($LASTEXITCODE -ne 0) { throw "Building $name failed." }
+    }
+}
+
+if ($Reproduce) {
+    $path = (Resolve-Path $Reproduce).Path
+    $name = Split-Path (Split-Path $path -Parent) -Leaf
+    & (Join-Path $outDir "$name.exe") $path
+    exit $LASTEXITCODE
+}
+
+function Initialize-Corpus([string] $name, [string] $folder) {
+    New-Item -ItemType Directory $folder -Force | Out-Null
+    if (Get-ChildItem $folder -File | Select-Object -First 1) { return }
+    $data = Join-Path $repoRoot 'tests\data'
+    $samples = @(Get-ChildItem (Join-Path $repoRoot 'samples') -Include *.heic, *.heif, *.hif -Recurse -ErrorAction SilentlyContinue)
+    switch ($name) {
+        'FuzzHeifFile' {
+            Get-ChildItem $data -Include *.heic, *.avif -Recurse | Copy-Item -Destination $folder
+            # The start of real photos holds their complete box structure: EXIF, XMP, grids, thumbnails.
+            foreach ($sample in $samples) {
+                $bytes = [IO.File]::ReadAllBytes($sample.FullName)
+                $length = [Math]::Min($bytes.Length, 64KB)
+                [IO.File]::WriteAllBytes((Join-Path $folder "sample-$($sample.BaseName).heic"), $bytes[0..($length - 1)])
+            }
+        }
+        'FuzzHevcBitstream' {
+            $files = @(Get-ChildItem $data -Filter *.heic) + $samples | ForEach-Object FullName
+            & (Join-Path $outDir 'DecodeBench.exe') --dump-hevc $folder @files | Out-Host
+        }
+        'FuzzMetadata' {
+            # A big-endian TIFF with Orientation 6 behind an Exif item header (selector byte 0), and XMP
+            # with the orientation as attribute and as element (selector byte 1).
+            $tiff = [byte[]](0x00, 0, 0, 0, 6) + [Text.Encoding]::ASCII.GetBytes("Exif`0`0") +
+                [byte[]](0x4D, 0x4D, 0, 0x2A, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0)
+            [IO.File]::WriteAllBytes((Join-Path $folder 'exif'), $tiff)
+            $xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+                '<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6"/>' +
+                '<rdf:Description><tiff:Orientation>8</tiff:Orientation></rdf:Description></rdf:RDF></x:xmpmeta>'
+            [IO.File]::WriteAllBytes((Join-Path $folder 'xmp'), [byte[]](1) + [Text.Encoding]::UTF8.GetBytes($xmp))
+        }
+    }
+}
+
+$seconds = [int][Math]::Ceiling(($Hours * 60 + $(if ($Hours -gt 0) { 0 } else { $Minutes })) * 60)
+$selected = if ($Target -eq 'All') { $targets } else { @($Target) }
+$found = 0
+foreach ($name in $selected) {
+    $corpus = Join-Path $repoRoot "fuzz\corpus\$name"
+    $crashes = Join-Path $repoRoot "fuzz\crashes\$name"
+    Initialize-Corpus $name $corpus
+    New-Item -ItemType Directory $crashes -Force | Out-Null
+    $arguments = @(
+        $corpus,
+        "-max_total_time=$seconds",
+        '-timeout=30',
+        '-rss_limit_mb=4096',
+        '-max_len=1048576',
+        '-print_final_stats=1',
+        "-artifact_prefix=$crashes\"
+    )
+    if ($name -eq 'FuzzHeifFile') { $arguments += "-dict=$(Join-Path $repoRoot 'tests\Fuzz\heif.dict')" }
+    if ($Workers -gt 1) { $arguments += "-jobs=$Workers", "-workers=$Workers" }
+    Write-Host "Fuzzing $name for $seconds s with $Workers worker(s)"
+    Push-Location $crashes  # -jobs writes fuzz-N.log files to the working folder
+    try {
+        & (Join-Path $outDir "$name.exe") @arguments
+    }
+    finally {
+        Pop-Location
+    }
+    $found += @(Get-ChildItem $crashes -File | Where-Object Name -NotLike 'fuzz-*.log').Count
+}
+if ($found -gt 0) {
+    throw "$found crash, leak or timeout file(s) in fuzz\crashes. Reproduce with tools/Fuzz.ps1 -Reproduce <file>."
+}
+Write-Host 'No findings.'

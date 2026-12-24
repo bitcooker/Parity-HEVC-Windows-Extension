@@ -11,6 +11,7 @@
 
 #include "D3d11HevcDecoder.h"
 #include "HevcBitstream.h"
+#include "Tracing.h"
 
 // libheif's built-in libde265 plugin (libheif/plugins/decoder_libde265.h, linked statically).
 const heif_decoder_plugin* get_decoder_plugin_libde265();
@@ -23,6 +24,7 @@ namespace parity::heif
 
         std::atomic<uint64_t> g_gpuPictures{0};
         std::atomic<uint64_t> g_fallbackPictures{0};
+        std::atomic<DecoderInputObserver> g_observer{nullptr};
 
         constexpr heif_error kOk{heif_error_Ok, heif_suberror_Unspecified, "Success"};
 
@@ -122,11 +124,12 @@ namespace parity::heif
         }
 
         // Decodes on the GPU; returns nothing when the GPU cannot decode the data.
-        heif_image* DecodeOnGpu(const Decoder& state, const heif_security_limits* limits)
+        heif_image* DecodeOnGpu(const Decoder& state, const heif_security_limits* limits, std::string& reason)
         {
             const hevc::ParseResult parsed = hevc::ParsePicture(state.data);
             if (!parsed.picture)
             {
+                reason = parsed.unsupported;
                 return nullptr;
             }
             const hevc::PictureInfo& picture = *parsed.picture;
@@ -135,6 +138,7 @@ namespace parity::heif
             const int bits = picture.sps.bitDepthLuma;
 
             heif_image* image = nullptr;
+            reason = "cannot allocate the picture";
             if (heif_image_create(width, height, heif_colorspace_YCbCr, heif_chroma_420, &image).code != heif_error_Ok)
             {
                 return nullptr;
@@ -158,7 +162,6 @@ namespace parity::heif
             {
                 return nullptr;
             }
-            std::string reason;
             if (!gpu::DecodeHevc(picture, state.data, target, reason))
             {
                 return nullptr;
@@ -211,9 +214,14 @@ namespace parity::heif
             {
                 *userData = 0;
             }
+            if (const DecoderInputObserver observer = g_observer.load())
+            {
+                observer(state->data.data(), state->data.size());
+            }
+            std::string reason = "out of memory";
             try
             {
-                if (heif_image* decoded = DecodeOnGpu(*state, limits))
+                if (heif_image* decoded = DecodeOnGpu(*state, limits, reason))
                 {
                     *image = decoded;
                     g_gpuPictures.fetch_add(1, std::memory_order_relaxed);
@@ -224,6 +232,8 @@ namespace parity::heif
             {
             }
             g_fallbackPictures.fetch_add(1, std::memory_order_relaxed);
+            TraceLoggingWrite(g_parityProvider, "GpuFallback", TraceLoggingString(reason.c_str(), "Reason"),
+                              TraceLoggingUInt64(state->data.size(), "Bytes"));
             return DecodeInSoftware(*state, image, userData, limits);
         }
 
@@ -267,5 +277,10 @@ namespace parity::heif
     HardwareDecodingStatistics GetHardwareDecodingStatistics() noexcept
     {
         return {g_gpuPictures.load(std::memory_order_relaxed), g_fallbackPictures.load(std::memory_order_relaxed)};
+    }
+
+    void SetDecoderInputObserver(DecoderInputObserver observer) noexcept
+    {
+        g_observer.store(observer);
     }
 }

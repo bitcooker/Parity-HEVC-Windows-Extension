@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{2E9B4D71-6A3C-4F18-B5D2-9C0E7A1F3B64}</ProjectGuid>
+    <RootNamespace>FuzzHevcBitstream</RootNamespace>
+    <ProjectName>FuzzHevcBitstream</ProjectName>
+    <!-- Before Directory.Build.props, which it switches to the sanitized build. -->
+    <ParitySanitize>true</ParitySanitize>
+    <ParityFuzzTarget>true</ParityFuzzTarget>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="..\Fuzz.props" />
+  <ItemGroup>
+    <ClCompile Include="FuzzHevcBitstream.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

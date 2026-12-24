@@ -1,5 +1,7 @@
 // Decodes HEIC files with libde265 and with the GPU, checks that both give the same pixels and
 // reports the times. Usage: DecodeBench [--repeat N] file.heic ...
+// With --dump-hevc folder, writes the HEVC decoder input of every coded picture instead, as seeds
+// for the FuzzHevcBitstream fuzzer.
 
 #include <windows.h>
 
@@ -7,6 +9,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +26,53 @@ using namespace parity::heif;
 
 namespace
 {
+    std::wstring g_dumpFolder;
+    std::atomic<int> g_dumpCount{0};
+
+    // Writes each coded picture's decoder input as a seed for the FuzzHevcBitstream fuzzer.
+    void WriteDecoderInput(const uint8_t* data, size_t size)
+    {
+        if (size > (256u << 10))
+        {
+            return;
+        }
+        const std::wstring path = g_dumpFolder + L"\\hevc-" + std::to_wstring(++g_dumpCount) + L".bin";
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, path.c_str(), L"wb") == 0 && file != nullptr)
+        {
+            std::fwrite(data, 1, size, file);
+            std::fclose(file);
+        }
+    }
+
+    int DumpHevc(const std::vector<std::wstring>& files)
+    {
+        CreateDirectoryW(g_dumpFolder.c_str(), nullptr);
+        SetDecoderInputObserver(WriteDecoderInput);
+        for (const std::wstring& path : files)
+        {
+            try
+            {
+                ComPtr<IStream> stream;
+                if (SUCCEEDED(SHCreateStreamOnFileEx(path.c_str(), STGM_READ | STGM_SHARE_DENY_WRITE, 0, FALSE,
+                                                     nullptr, &stream)))
+                {
+                    const auto file = HeifFile::Open(stream.Get(), {}, HevcDecoder::Hardware);
+                    for (size_t i = 0; i < file->PictureCount(); ++i)
+                    {
+                        (void)file->PictureAt(i)->Decode();
+                    }
+                }
+            }
+            catch (const std::exception&)
+            {
+            }
+        }
+        SetDecoderInputObserver(nullptr);
+        std::wprintf(L"Wrote %d decoder inputs to %ls\n", g_dumpCount.load(), g_dumpFolder.c_str());
+        return 0;
+    }
+
     struct Run
     {
         double firstMs = 0;
@@ -100,6 +150,10 @@ int wmain(int argc, wchar_t** argv)
         {
             repeat = std::max(1, _wtoi(argv[++i]));
         }
+        else if (std::wstring(argv[i]) == L"--dump-hevc" && i + 1 < argc)
+        {
+            g_dumpFolder = argv[++i];
+        }
         else
         {
             files.emplace_back(argv[i]);
@@ -107,10 +161,14 @@ int wmain(int argc, wchar_t** argv)
     }
     if (files.empty())
     {
-        std::fwprintf(stderr, L"Usage: DecodeBench [--repeat N] file.heic ...\n");
+        std::fwprintf(stderr, L"Usage: DecodeBench [--repeat N] [--dump-hevc folder] file.heic ...\n");
         return 2;
     }
     (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (!g_dumpFolder.empty())
+    {
+        return DumpHevc(files);
+    }
     std::wprintf(L"GPU HEVC decoding available: %ls\n", parity::gpu::IsHevcDecodingAvailable() ? L"yes" : L"no");
 
     int failures = 0;
