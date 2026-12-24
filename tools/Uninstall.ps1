@@ -143,15 +143,23 @@ public static extern bool MoveFileEx(string existingFileName, string newFileName
             Remove-Item $file.FullName -Force
         }
         catch {
-            if (-not [ParityHevc.NativeMethods]::MoveFileEx($file.FullName, $null, $moveFileDelayUntilReboot)) {
-                throw "Cannot remove $($file.FullName): $($_.Exception.Message)"
+            # A loaded DLL (Explorer keeps ParityHeif.dll) cannot be deleted, but it can be renamed: out of
+            # the way at once, and deleted at the next restart. [NullString] passes a real NULL; PowerShell
+            # turns $null into an empty string.
+            $target = $file.FullName
+            if ($file.Extension -ne '.old') {
+                $target = "$($file.FullName).$(Get-Date -Format 'yyyyMMddHHmmss').old"
+                Move-Item $file.FullName $target
+            }
+            if (-not [ParityHevc.NativeMethods]::MoveFileEx($target, [NullString]::Value, $moveFileDelayUntilReboot)) {
+                throw "Cannot remove $target`: $($_.Exception.Message)"
             }
             $pending = $true
         }
     }
     if ($pending) {
-        [void][ParityHevc.NativeMethods]::MoveFileEx($installDir, $null, $moveFileDelayUntilReboot)
-        Write-Warning 'Some files are in use and will be deleted at the next restart.'
+        [void][ParityHevc.NativeMethods]::MoveFileEx($installDir, [NullString]::Value, $moveFileDelayUntilReboot)
+        Write-Warning 'Some files are in use; they were renamed to *.old and will be deleted at the next restart.'
     }
     else {
         Remove-Item $installDir -Force
