@@ -292,10 +292,18 @@ namespace
         DWORD size = sizeof(saved);
         const bool hadValue = RegGetValueW(HKEY_CURRENT_USER, kKey, L"EncoderQpOffset", RRF_RT_REG_DWORD, nullptr,
                                            &saved, &size) == ERROR_SUCCESS;
+        wil::unique_hkey existing;
+        const bool hadParityKey =
+            RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Parity", 0, KEY_READ, &existing) == ERROR_SUCCESS;
+        existing.reset();
         const auto restore = wil::scope_exit([&] {
             if (hadValue)
             {
                 RegSetKeyValueW(HKEY_CURRENT_USER, kKey, L"EncoderQpOffset", REG_DWORD, &saved, sizeof(saved));
+            }
+            else if (!hadParityKey)
+            {
+                RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Parity");
             }
             else
             {

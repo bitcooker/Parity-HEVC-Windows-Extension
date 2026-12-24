@@ -79,6 +79,18 @@ namespace parity::mft
             }
         }
 
+        // MFTUnregister leaves the transform's (empty) entry under its category; removes it too.
+        void DeleteCategoryEntry(const GUID& category, const GUID& clsid)
+        {
+            auto bare = [](const GUID& guid) {
+                const std::wstring text = GuidText(guid);
+                return text.substr(1, text.size() - 2);
+            };
+            const std::wstring key = L"SOFTWARE\\Classes\\MediaFoundation\\Transforms\\Categories\\" + bare(category) +
+                                     L"\\" + bare(clsid);
+            (void)RegDeleteTreeW(HKEY_LOCAL_MACHINE, key.c_str());
+        }
+
         void RegisterClass(const wchar_t* classKey, const wchar_t* name, const std::wstring& modulePath)
         {
             SetString(HKEY_LOCAL_MACHINE, classKey, nullptr, name);
@@ -156,6 +168,7 @@ namespace parity::mft
     try
     {
         const HRESULT unregistered = MFTUnregister(CLSID_ParityHevcDecoder);
+        DeleteCategoryEntry(MFT_CATEGORY_VIDEO_DECODER, CLSID_ParityHevcDecoder);
         const LSTATUS deleted = RegDeleteTreeW(HKEY_LOCAL_MACHINE, kClassKey);
 
         RETURN_IF_FAILED_EXPECTED(unregistered == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? S_OK : unregistered);
@@ -189,6 +202,7 @@ namespace parity::mft
     try
     {
         const HRESULT unregistered = MFTUnregister(CLSID_ParityHevcEncoder);
+        DeleteCategoryEntry(MFT_CATEGORY_VIDEO_ENCODER, CLSID_ParityHevcEncoder);
         const LSTATUS deleted = RegDeleteTreeW(HKEY_LOCAL_MACHINE, kEncoderClassKey);
         RETURN_IF_FAILED_EXPECTED(unregistered == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? S_OK : unregistered);
         RETURN_IF_WIN32_ERROR(deleted == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : deleted);
