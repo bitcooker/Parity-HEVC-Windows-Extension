@@ -166,5 +166,5 @@ because Windows' built-in HEIF encoder needs an HEVC encoder.
   encoder at its default setting: 12-megapixel photos in about 1 s at 47 to 48 dB, 32 to
   37 megapixels in 2.5 to 4 s at 45 dB, all decoded by libheif. Findings in
   [limitations.md](limitations.md): 512 x 512 tiles on six encoders at once, and BT.709
-  conversion under a BT.601 label. Open: after installation, saving from Photos, Paint
-  and Photo Viewer; EXIF; an iPhone.
+  conversion under a BT.601 label. Installed: "Save as" HEIC from a JPEG works in Photos
+  and Paint (after restarting them). Open: EXIF; an iPhone.

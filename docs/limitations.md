@@ -75,6 +75,12 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
 - Its input type says BT.601, but it converts RGB with BT.709 coefficients: decoded as
   BT.601 the result had 38 dB PSNR, as BT.709 51 dB. The encoder signals BT.709 for
   full-range input. It writes no `colr` box, so decoders take colour from the HEVC VUI.
+- A WIC encoder of our own cannot take over HEIF saving: WIC lists Microsoft's packaged
+  HEIF encoder before every registered one (HKCU and HKLM alike), and
+  `CreateEncoder(GUID_ContainerFormatHeif)` takes the first. So rotating in Photo Viewer
+  or Photos stays a re-encode; the Explorer commands are the lossless way.
+- Apps that were running before installation, such as Photos in the background, keep
+  failing (0-byte files) until restarted.
 
 ## Known limitations
 
