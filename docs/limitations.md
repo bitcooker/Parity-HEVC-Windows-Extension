@@ -71,7 +71,14 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
   the picture. Each encoder therefore runs x265 on the calling thread, with its fastest
   preset.
 - Settings through `ICodecAPI`: GOP size 1, rate control "quality" and a constant QP
-  derived from the WIC `ImageQuality` option (15 by default, 5 at 1.0, 25 at 0.5).
+  derived from the WIC `ImageQuality` option (15 by default, 5 at 1.0, 25 at 0.5). QP 15
+  is finer than phone cameras encode: re-saving a photo, as rotating in Photo Viewer does,
+  made iPhone photos 36 % and Samsung photos 57 % larger, spending the bits on the
+  original's compression noise. The encoder therefore codes 5 steps coarser (QP 20 by
+  default: 94 % and 112 % of the original size, 44 to 46 dB PSNR; saving again adds
+  almost no further loss). `EncoderQpOffset` (DWORD, may be negative) under
+  `HKCU\Software\Parity\HEVC Extension` (or HKLM) changes the offset; 0 codes the
+  requested QP.
 - Its input type says BT.601, but it converts RGB with BT.709 coefficients: decoded as
   BT.601 the result had 38 dB PSNR, as BT.709 51 dB. The encoder signals BT.709 for
   full-range input. It writes no `colr` box, so decoders take colour from the HEVC VUI.
@@ -98,7 +105,7 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
 - **Saving HEIC from Windows apps re-encodes the picture** (Photos and Paint "Save as",
   rotating in Photos and Photo Viewer): Windows' HEIF encoder decodes, converts and
   encodes again through our x265 encoder (phase 10), losing a little quality each time
-  (about 47 dB PSNR at the default setting). Lossless rotation is the Explorer command
+  (about 44 to 46 dB PSNR at the default setting, at about the original size). Lossless rotation is the Explorer command
   (phase 9). Like decoding in Paint, saving works only for the user who installed the
   extension (per-user preferred encoder).
 - **x64 only.** 32-bit programs and ARM64 Windows are not served.

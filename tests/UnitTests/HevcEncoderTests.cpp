@@ -284,6 +284,51 @@ namespace
         EXPECT_EQ(value.ullVal, 30u);
     }
 
+    // Windows' HEIF encoder asks for QP 15; the encoder codes 5 coarser unless EncoderQpOffset says otherwise.
+    TEST_F(HevcEncoderMft, CodesTheRequestedQpWithTheConfiguredOffset)
+    {
+        constexpr wchar_t kKey[] = L"Software\\Parity\\HEVC Extension";
+        DWORD saved = 0;
+        DWORD size = sizeof(saved);
+        const bool hadValue = RegGetValueW(HKEY_CURRENT_USER, kKey, L"EncoderQpOffset", RRF_RT_REG_DWORD, nullptr,
+                                           &saved, &size) == ERROR_SUCCESS;
+        const auto restore = wil::scope_exit([&] {
+            if (hadValue)
+            {
+                RegSetKeyValueW(HKEY_CURRENT_USER, kKey, L"EncoderQpOffset", REG_DWORD, &saved, sizeof(saved));
+            }
+            else
+            {
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, kKey, L"EncoderQpOffset");
+            }
+        });
+
+        // Noise, so that the QP shows in the size.
+        auto encodeAtQp15 = [&]() {
+            SetTypes(MFVideoFormat_I420, 64, 64);
+            SetSetting(CODECAPI_AVEncVideoEncodeQP, 15);
+            ComPtr<IMFMediaBuffer> buffer;
+            EXPECT_HRESULT_SUCCEEDED(MFCreateMemoryBuffer(64 * 64 * 3 / 2, &buffer));
+            BYTE* data = nullptr;
+            buffer->Lock(&data, nullptr, nullptr);
+            uint32_t seed = 1;
+            for (int i = 0; i < 64 * 64 * 3 / 2; ++i)
+            {
+                seed = seed * 1664525 + 1013904223;
+                data[i] = static_cast<BYTE>(64 + (seed >> 24) / 2);
+            }
+            buffer->Unlock();
+            buffer->SetCurrentLength(64 * 64 * 3 / 2);
+            return EncodeOne(buffer.Get()).size();
+        };
+        DWORD zero = 0;
+        ASSERT_EQ(RegSetKeyValueW(HKEY_CURRENT_USER, kKey, L"EncoderQpOffset", REG_DWORD, &zero, sizeof(zero)),
+                  ERROR_SUCCESS);
+        const size_t requested = encodeAtQp15();
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, kKey, L"EncoderQpOffset");
+        const size_t coarser = encodeAtQp15();
+        EXPECT_LT(coarser, requested * 9 / 10) << "the default offset makes the picture smaller";
+    }
     // A video client: a bit rate and a GOP size give predicted pictures between key pictures.
     TEST_F(HevcEncoderMft, EncodesVideoWithTheGopSize)
     {

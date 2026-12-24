@@ -205,7 +205,8 @@ for how that encoder drives it).
 - **Output:** Annex B with the parameter sets before every picture (and in
   `MF_MT_MPEG_SEQUENCE_HEADER`), Main profile, every picture intra-coded and output at
   once (no reordering, no latency); the encoder allocates its samples.
-- **Settings** (`ICodecAPI`): `AVEncVideoEncodeQP` (constant QP), otherwise
+- **Settings** (`ICodecAPI`): `AVEncVideoEncodeQP` (constant QP, plus `EncoderQpOffset`,
+  5 by default, so that re-saved photos keep about their size), otherwise
   `AVEncCommonQuality` (0 to 100, mapped to x265's CRF), `AVEncCommonQualityVsSpeed`.
   Pictures up to 1 megapixel, such as the HEIF encoder's tiles, use the "ultrafast"
   preset on the calling thread; larger ones "fast" or "medium" with x265's thread pool.

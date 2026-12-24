@@ -106,6 +106,29 @@ namespace parity::mft
             return 15.0f + static_cast<float>(100 - quality) * 0.7f;
         }
 
+        // Added to a constant QP a client asks for. Windows' HEIF encoder asks for QP 15 by default, finer
+        // than phone cameras encode, so re-saving a photo (rotating it in Photo Viewer, for example) made it
+        // 35 to 60 % larger without visible gain; at QP 20 it stays about the original size, above 43 dB
+        // PSNR. HKCU or HKLM "Software\Parity\HEVC Extension" EncoderQpOffset (DWORD, may be negative)
+        // changes it; 0 encodes at the requested QP.
+        constexpr int kDefaultQpOffset = 5;
+
+        int QpOffset()
+        {
+            constexpr wchar_t kKey[] = L"Software\\Parity\\HEVC Extension";
+            for (HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE})
+            {
+                DWORD value = 0;
+                DWORD size = sizeof(value);
+                if (RegGetValueW(root, kKey, L"EncoderQpOffset", RRF_RT_REG_DWORD, nullptr, &value, &size) ==
+                    ERROR_SUCCESS)
+                {
+                    return std::clamp(static_cast<int>(value), -51, 51);
+                }
+            }
+            return kDefaultQpOffset;
+        }
+
         // x265's colour description codes from Media Foundation's.
         int MatrixCode(uint32_t matrix)
         {
@@ -534,7 +557,7 @@ namespace parity::mft
             // Stills: every picture intra-coded unless a GOP size asks otherwise.
             param_->keyframeMax = gop_ != 0 ? static_cast<int>(gop_) : 1;
             param_->rc.rateControlMode = qp_ != 0 ? X265_RC_CQP : X265_RC_CRF;
-            param_->rc.qp = static_cast<int>(std::min(qp_, 51u));
+            param_->rc.qp = std::clamp(static_cast<int>(std::min(qp_, 51u)) + QpOffset(), 0, 51);
             param_->rc.rfConstant = QualityToCrf(quality_);
         }
         else
@@ -586,7 +609,8 @@ namespace parity::mft
         }
         TraceLoggingWrite(g_parityProvider, "HevcEncoderOpened", TraceLoggingUInt32(width_, "Width"),
                           TraceLoggingUInt32(height_, "Height"), TraceLoggingUInt32(quality_, "Quality"),
-                          TraceLoggingUInt32(qp_, "QP"), TraceLoggingFloat64(param_->rc.rfConstant, "Crf"),
+                          TraceLoggingUInt32(qp_, "QP"), TraceLoggingInt32(param_->rc.qp, "EncodedQP"),
+                          TraceLoggingFloat64(param_->rc.rfConstant, "Crf"),
                           TraceLoggingString(preset, "Preset"));
     }
 
