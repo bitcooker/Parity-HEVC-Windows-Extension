@@ -1,0 +1,28 @@
+# Build output
+/out/
+/build/
+[Bb]in/
+[Oo]bj/
+x64/
+*.user
+*.aps
+*.ipch
+*.pdb
+*.ilk
+
+# Visual Studio
+.vs/
+*.VC.db
+*.VC.opendb
+
+# vcpkg
+/vcpkg_installed/
+
+# Private test photos
+/samples/*
+!/samples/README.md
+
+# Fuzzing and traces
+/fuzz/corpus/
+/fuzz/crashes/
+*.etl
