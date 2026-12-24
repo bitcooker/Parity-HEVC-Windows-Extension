@@ -66,3 +66,4 @@ foreach ($dllName in $dllNames) {
     Write-Host "Installed and registered $dll"
 }
 Write-Host 'Check with: tools/Show-WicDecoders.ps1'
+Write-Host 'Restart Photos, Paint and Photo Viewer (Photos keeps running in the background: end it in Task Manager or sign out) so they pick up the new version.'
