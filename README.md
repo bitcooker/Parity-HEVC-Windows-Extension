@@ -1,127 +1,231 @@
 # Parity HEVC Windows Extension
 
-Native HEIC/HEIF support for Windows, without Microsoft's *HEVC Video Extensions*.
+HEIC/HEIF photos and HEVC video on Windows, without Microsoft's paid *HEVC Video
+Extensions*. After installation, File Explorer, Photos, Photo Viewer and Paint open HEIC
+photos, Photos and Paint save them, Explorer rotates them losslessly, and video players
+get an HEVC decoder.
 
-Once installed, Windows components and apps that read images through the Windows
-Imaging Component (WIC) can open HEIC photos: File Explorer thumbnails, previews and
-details, the **Photos** app, the classic Windows Photo Viewer, and other WIC-based
-programs. Paint, which insists on Microsoft's own HEIF decoder, and video players get an
-HEVC decoder for Media Foundation (see [docs/limitations.md](docs/limitations.md)).
+> **Licence:** GNU GPL v3 or later ([LICENSE](LICENSE)); third-party components in
+> [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+> **Personal use:** HEVC is covered by patents, which the GPL does not license. The project
+> is built for the author's own computer and not published; see [docs/legal.md](docs/legal.md).
 
-> **Personal use only.** This project is built for use on the author's own computer.
-> It contains an HEVC decoder, and HEVC is covered by patents. Do not distribute
-> binaries. See [docs/legal.md](docs/legal.md).
+## Contents
 
-## Status
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installing](#installing)
+- [Using it](#using-it)
+- [Settings](#settings)
+- [Troubleshooting](#troubleshooting)
+- [Uninstalling](#uninstalling)
+- [Building from source](#building-from-source)
+- [How it works](#how-it-works)
+- [Repository layout](#repository-layout)
+- [Documentation](#documentation)
+- [Licence](#licence)
 
-Phases 1 to 8 done (phase 7's long fuzzing run pending). `ParityHeif.dll` decodes HEIC files through WIC: single pictures and
-grids, with rotation, mirroring and cropping applied; 8- and 10-bit, alpha, HDR (PQ and
-HLG, tone-mapped to SDR), further pictures as frames; ICC and nclx colour handling. Large
-pictures are decoded on the GPU (Direct3D 11 Video), with libde265 as the fallback. It
-exposes EXIF and XMP metadata for Explorer's Details columns,
-and serves thumbnails from the embedded HEIF thumbnail or a scaled decode. The Photos
-app uses it. `ParityHevc.dll`, a Media Foundation HEVC decoder, lets video players and Paint (through Microsoft's HEIF decoder) decode HEVC too; its HEVC encoder (x265) lets Photos, Paint and Photo Viewer save HEIC.
-Explorer's context menu gets "Rotate right (lossless)" and "Rotate left (lossless)"
-(`ParityRotate.exe`), which change only the HEIF rotation property, not the picture data.
-[docs/plan.md](docs/plan.md) lists the phases and the check that closes each one;
-[docs/limitations.md](docs/limitations.md) lists what is not handled yet.
+## Features
+
+**Viewing HEIC photos**
+
+- **File Explorer:** thumbnails, the preview pane, and Details columns and search (date
+  taken, camera, exposure, GPS) from EXIF and XMP.
+- **Photos, Windows Photo Viewer, Paint** and other programs that read images through the
+  Windows Imaging Component (WIC).
+- **Formats:** `.heic`, `.heif` and `.hif`, single pictures and tiled grids (phone
+  photos), with rotation, mirroring and cropping applied; 8- and 10-bit; alpha; HDR (PQ and
+  HLG, tone-mapped to SDR); further pictures in a file as frames; ICC and nclx colour.
+- **Fast:** large pictures are decoded on the GPU (Direct3D 11 Video), with the libde265
+  software decoder as the fallback; thumbnails come from the embedded thumbnail when it
+  is large enough.
+
+**Editing and saving**
+
+- **Lossless rotation from Explorer:** "Rotate right (lossless)" and "Rotate left
+  (lossless)" in the context menu change only the rotation stored in the file; the
+  picture data and EXIF stay as they are.
+- **Save as HEIC** from Photos and Paint, and rotating in Photos and Photo Viewer, through
+  Windows' own HEIF encoder with the extension's HEVC encoder (x265). These re-encode the
+  picture at about the original's size and quality (above 43 dB PSNR, visually the same).
+- **Metadata kept:** Photos edits keep EXIF (date, camera, GPS).
+
+**Video**
+
+- An **HEVC decoder for Media Foundation** for Windows' Media Player and other video
+  players (8- and 10-bit, software decoding), and an **HEVC encoder** that Windows' HEIF
+  encoder and video apps can use.
+
+**Setup**
+
+- One setup that installs everything needed, sets up every user account of the PC, and
+  uninstalls cleanly from Settings, restoring what it changed.
+
+What is not handled, and why: [docs/limitations.md](docs/limitations.md).
+
+## Requirements
+
+- 64-bit Windows 10 or 11.
+- Optional: a GPU with HEVC decoding through Direct3D 11 (most current Intel, AMD and NVIDIA
+  GPUs), for faster decoding of large photos.
+
+The setup installs the rest when it is missing: the Microsoft Visual C++ 2015-2022
+Redistributable (x64), and Microsoft's free **HEIF Image Extension** from the Microsoft
+Store, which Paint and Photos read and save HEIC through.
+
+## Installing
+
+1. Get the setup:
+   - from the repository's **Releases** page: `ParityHevcExtension-<version>-Setup.exe`
+     (each release lists its files and checksums), or
+   - by building it: `tools/Build-Installer.ps1` (see [Building from source](#building-from-source)),
+     which writes `out\installer\ParityHevcExtensionSetup.exe`.
+2. Run it and accept the licence; Windows asks for administrator rights. It is not
+   code-signed, so SmartScreen may warn first ("More info" > "Run anyway").
+3. Restart Explorer (or sign out and in) and end Photos in Task Manager, so that running
+   programs load the extension.
+
+Other user accounts are set up at their next sign-in. Silent installation:
+`ParityHevcExtensionSetup.exe /quiet`. The MSI alone (`ParityHevcExtension.msi`) is for
+`msiexec` and managed installs on PCs that already have the Visual C++ runtime. Details:
+[installer/README.md](installer/README.md).
+
+## Using it
+
+| To | Do |
+|---|---|
+| See HEIC thumbnails, previews and details | Nothing: Explorer shows them. |
+| Open a HEIC photo | Double-click, or open it in Photos, Photo Viewer, Paint or any WIC-based program. |
+| Rotate without quality loss | Right-click the file > (Windows 11: *Show more options* >) **Rotate right (lossless)** or **Rotate left (lossless)**. |
+| Save a picture as HEIC | Photos or Paint > *Save as* > HEIC. |
+| Rotate in Photos or Photo Viewer | As usual; the photo is re-encoded (use the Explorer command to keep it bit-exact). |
+| Play HEVC video | Media Player or another Media Foundation player. |
+
+## Settings
+
+Optional registry values, all under `Software\Parity\HEVC Extension`:
+
+| Value | Where | Type | Effect |
+|---|---|---|---|
+| `HardwareDecoding` | HKLM | DWORD | `0` turns GPU decoding off (applies to the next file opened). |
+| `EncoderQpOffset` | HKCU or HKLM | DWORD | How much coarser than Windows asks the HEVC encoder saves: default `5` (saved photos keep about their original size); `0` uses Windows' setting, which makes files 35-60 % larger; may be negative. |
+| `MicrosoftDecoderApps` | HKCU or HKLM | multi-string | Programs that read HEIC through Microsoft's decoder instead, so that their edits keep EXIF; default `Photos.exe`; empty turns it off. |
+
+## Troubleshooting
+
+- **A program shows no HEIC, or saving writes an empty file:** it was running before the
+  installation. Restart it; Photos keeps running in the background, so end it in Task
+  Manager (or sign out).
+- **Which decoder a program gets:** `tools/Show-WicDecoders.ps1 photo.heic`.
+- **Diagnostic events** (decoders, timings, errors; no file names): `tools/Trace.ps1`,
+  from an elevated prompt, while using the program.
+
+## Uninstalling
+
+Settings > Apps > Installed apps > **Parity HEVC Extension** > Uninstall (or
+`ParityHevcExtensionSetup.exe /uninstall /quiet`). This removes the extension and its
+registrations and restores what it replaced. The Visual C++ runtime and the HEIF Image
+Extension stay, since other programs use them. Without the extension, Windows again needs
+Microsoft's paid HEVC Video Extensions for HEIC.
+
+## Building from source
+
+**Prerequisites:** Visual Studio 2022 or Build Tools 2022 (17.10 or later) with the
+*Desktop development with C++* workload and the Windows SDK, and PowerShell 7
+([docs/requirements.md](docs/requirements.md)). vcpkg comes from `VCPKG_ROOT` or the copy
+bundled with Visual Studio; the .NET SDK for the installer is installed for the current user
+when missing.
+
+```powershell
+tools/Build.ps1 -Test                    # Release build and unit tests (out\bin\x64\Release)
+tools/Build.ps1 -Configuration Debug     # Debug build
+tools/Build-Installer.ps1                # setup and MSI (out\installer)
+```
+
+The first build compiles the dependencies (libheif, libde265, x265, WIL, GoogleTest)
+through vcpkg ([vcpkg.json](vcpkg.json)), which takes a while. `ParityHevcExtension.sln`
+also opens in Visual Studio.
+
+**On GitHub:** *Actions > Installer* builds, tests and uploads the setup as an artifact;
+pushing a version tag (`git tag v0.2.0`, matching `src/WicCodec/Version.h`) runs *Release*,
+which publishes the setup, the MSI and checksums as a release
+([installer/README.md](installer/README.md#github-workflows)).
+
+**Development tools** (in `tools/` and `out\bin\x64\Release`):
+
+| Tool | Purpose |
+|---|---|
+| `tools/Install.ps1`, `tools/Uninstall.ps1` | Install the build output directly, without the setup (elevated; not together with the setup). |
+| `WicDecodeCheck.exe [--png dir] files...` | Decode through WIC and compare with libheif. |
+| `DecodeBench.exe files...` | Compare and time GPU and CPU decoding (the pixels must be identical). |
+| `HeifEncodeCheck.exe [--hook ParityHevc.dll] files...` | Save through Windows' HEIF encoder as the apps do, and measure size, time and PSNR; `--hook` uses a build's encoder without installing it. |
+| `tools/New-TestImages.ps1` | Make the test pictures and videos in `tests/data`. |
+| `tools/Fuzz.ps1`, `tools/Run-AppVerifier.ps1`, `tools/Trace.ps1` | Fuzzing, Application Verifier and ETW tracing. |
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    apps["Explorer, Photos, Photo Viewer, ..."] --> wic["Windows Imaging Component"]
-    wic --> codec["ParityHeif.dll<br/>WIC decoder + metadata"]
-    explorer["Explorer thumbnails and details"] --> builtin["Windows photo thumbnail and<br/>property handlers"] --> wic
-    codec --> libheif["libheif (HEIF container)"] --> hevc["HEVC decoding:<br/>D3D11 video (GPU)<br/>libde265 (software)"]
+    apps["Explorer, Photo Viewer,<br/>other WIC programs"] --> wic["Windows Imaging Component"]
+    wic --> heif["ParityHeif.dll<br/>WIC decoder + metadata"]
+    heif --> libheif["libheif"] --> hevc["HEVC decoding:<br/>GPU (D3D11 video) or libde265"]
+    paint["Paint, Photos"] --> msheif["Microsoft's HEIF decoder<br/>and encoder"]
+    msheif --> mf["Media Foundation"] --> hevcdll["ParityHevc.dll<br/>HEVC decoder (libde265)<br/>HEVC encoder (x265)"]
+    players["Video players"] --> mf
+    explorer["Explorer context menu"] --> rotate["ParityRotate.exe<br/>lossless rotation"]
 ```
 
-One COM DLL registers as a WIC decoder for `.heic`, `.heif` and `.hif`. Windows' own
-photo thumbnail and property handlers then work for HEIC through WIC, so Explorer needs
-no separate shell extension. Details: [docs/architecture.md](docs/architecture.md).
+- `ParityHeif.dll` registers as a WIC decoder for `.heic`, `.heif` and `.hif`; Windows' own
+  photo thumbnail and property handlers then work for HEIC through WIC.
+- `ParityHevc.dll` registers an HEVC decoder and encoder with Media Foundation and makes them
+  each user's preferred ones, which Microsoft's HEIF extension needs before it uses them.
+- `ParityRotate.exe` rewrites only the HEIF rotation property, replacing the file safely.
+
+Details: [docs/architecture.md](docs/architecture.md).
+
+## Repository layout
+
+```
+src/Common/          shared code: HEIF reading, HEVC bitstream, colour, rotation, GPU decoding
+src/WicCodec/        ParityHeif.dll: WIC decoder, metadata, Explorer registration
+src/HevcDecoderMft/  ParityHevc.dll: HEVC decoder and encoder for Media Foundation
+src/RotateTool/      ParityRotate.exe: lossless rotation from Explorer's context menu
+src/SetupHelper/     ParitySetupHelper.exe: installs the HEIF Image Extension during setup
+installer/           WiX projects: the MSI and the setup bundle
+tests/UnitTests/     GoogleTest unit tests
+tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the shell
+tests/Tools/         HeifMux, DecodeBench, HeifEncodeCheck
+tests/Fuzz/          libFuzzer targets
+tests/data/          generated test pictures and videos
+tools/               build, install, diagnostic and test scripts
+triplets/            vcpkg triplet for the AddressSanitizer build
+.github/             GitHub workflows (installer, release) and the release notes template
+docs/                documentation
+samples/             local test photos (not committed)
+```
 
 ## Documentation
 
 | Document | Content |
 |---|---|
-| [Requirements](docs/requirements.md) | What the extension must do, and the development and run-time environment |
-| [Architecture](docs/architecture.md) | Components, Windows integration points, data flow, threading |
-| [Plan](docs/plan.md) | Phases, deliverables and acceptance checks |
-| [Limitations](docs/limitations.md) | Known and expected limits, open questions, risks |
-| [Legal](docs/legal.md) | Licences and patents for personal use |
+| [Requirements](docs/requirements.md) | What the extension must do; development and run-time environment |
+| [Architecture](docs/architecture.md) | Components, Windows integration, data flow, registration |
+| [Plan](docs/plan.md) | Phases, deliverables and their checks |
+| [Limitations](docs/limitations.md) | Known limits, findings about Windows, risks |
+| [Legal](docs/legal.md) | Licence and patents |
+| [Installer](installer/README.md) | What the setup does; GitHub workflows |
 | [Decision records](docs/adr/README.md) | Toolchain and design decisions |
 
-## Repository layout
+## Licence
 
-```
-src/Common/          shared code: HEIF reading, colour, pixel conversion, logging
-src/WicCodec/        ParityHeif.dll: WIC decoder, frame, metadata reader, registration
-src/HevcDecoderMft/  ParityHevc.dll: HEVC video decoder and encoder for Media Foundation
-src/RotateTool/      ParityRotate.exe: lossless rotation, run from Explorer's context menu
-src/SetupHelper/     ParitySetupHelper.exe: installs Microsoft's HEIF Image Extension during setup
-installer/           WiX projects: the MSI and the setup bundle (tools/Build-Installer.ps1)
-tests/UnitTests/     GoogleTest unit tests for src/Common and the codec classes
-tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the shell
-tests/data/          generated test pictures (tools/New-TestImages.ps1)
-tests/Tools/HeifMux/ wraps raw HEVC into HEIF, for test pictures Parity cannot make
-tests/Tools/DecodeBench/ compares and times GPU and CPU decoding
-tests/Fuzz/          libFuzzer targets (tools/Fuzz.ps1)
-triplets/            vcpkg triplet for the AddressSanitizer build of the dependencies
-tools/               install, uninstall and diagnostic scripts
-samples/             local test images (not committed)
-docs/                documentation
-```
+Copyright (C) 2026 bitcooker. This program is free software: you can redistribute it
+and/or modify it under the terms of the GNU General Public License as published by the
+Free Software Foundation, either version 3 of the License, or (at your option) any later
+version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+See [LICENSE](LICENSE).
 
-## Building
-
-Requires Visual Studio 2022 or Build Tools 2022 (17.10 or later) with the *Desktop
-development with C++* workload, the Windows SDK, and PowerShell 7; see
-[docs/requirements.md](docs/requirements.md).
-
-```powershell
-tools/Build.ps1 -Test            # Release build and unit tests
-tools/Build.ps1 -Configuration Debug
-```
-
-The first build installs libheif, libde265, WIL and GoogleTest through vcpkg (manifest
-[vcpkg.json](vcpkg.json)), which takes several minutes. vcpkg is taken from `VCPKG_ROOT`,
-or else the copy bundled with Visual Studio. Output goes to `out\bin\x64\<Configuration>`.
-The solution `ParityHevcExtension.sln` also opens in Visual Studio.
-
-## Installing
-
-Build the setup and run it:
-
-```powershell
-tools/Build-Installer.ps1        # out\installer\ParityHevcExtensionSetup.exe (and the MSI)
-```
-
-`ParityHevcExtensionSetup.exe` installs the Visual C++ runtime when needed, the extension
-(an MSI, removable from Settings > Apps) and Microsoft's HEIF Image Extension from the
-Microsoft Store when it is missing. Every user account is set up at its next sign-in.
-Restart Explorer, Photos and Paint afterwards. Details: [installer/README.md](installer/README.md).
-
-For development, the scripts install the build output directly instead (from an elevated
-PowerShell 7; not together with the setup):
-
-```powershell
-tools/Install.ps1                # copy to %ProgramFiles%\Parity HEVC Extension, register
-tools/Show-WicDecoders.ps1       # list HEIF decoders as WIC sees them
-tools/Show-WicDecoders.ps1 photo.heic   # which decoder WIC picks for a file
-tools/Uninstall.ps1
-```
-
-Compare decoding of real photos with libheif's, without installing:
-
-```powershell
-out\bin\x64\Release\WicDecodeCheck.exe --png out\png samples
-```
-
-Compare and time GPU and CPU decoding (the pixels must be identical):
-
-```powershell
-out\bin\x64\Release\DecodeBench.exe (Get-ChildItem samples\*.heic).FullName
-```
-
-GPU decoding is on by default. To turn it off, set the DWORD `HardwareDecoding` to 0
-under `HKLM\SOFTWARE\Parity\HEVC Extension`; it applies to the next file opened.
+It includes x265 (GPL-2.0-or-later), libheif (LGPL-3.0-or-later), libde265
+(LGPL-3.0-only) and the Windows Implementation Libraries (MIT):
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). HEVC patents are not covered by any of
+these licences: [docs/legal.md](docs/legal.md).
