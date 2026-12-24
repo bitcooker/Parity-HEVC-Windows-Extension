@@ -86,12 +86,13 @@ in phase 4, before the optional work.
   OSS-Fuzz anyway.
 - **Status.** Built: fuzz targets with instrumented dependencies, AddressSanitizer build,
   TraceLogging events, low-memory test, scripts for tracing and Application Verifier.
-  Clean so far: unit tests and `WicDecodeCheck` under ASan; one hour of `FuzzHeifFile`
-  (3 workers, 235,000 inputs) and a minute each of the other targets; memory caps from 96
+  Clean so far: unit tests and `WicDecodeCheck` under ASan; Application Verifier (unit
+  tests, `WicDecodeCheck` with and without `--metadata` on the test pictures and photos);
+  `FuzzHeifFile` for 1 hour with 3 workers and 50 minutes with 4 (420,000 inputs,
+  coverage still rising slowly), a minute each of the other targets; memory caps from 96
   MB to 1.5 GB. Low-memory testing found that Intel's driver ends the process when out of
-  memory, so the GPU now needs headroom. Open: the fuzzing run until coverage stops
-  growing (`tools/Fuzz.ps1 -PlateauHours 2 -Workers 4`) and the verifier runs
-  (`tools/Run-AppVerifier.ps1`, administrator).
+  memory, so the GPU now needs headroom. Open: fuzzing until coverage stops growing
+  (`tools/Fuzz.ps1 -PlateauHours 2 -Workers 4`, overnight).
 
 ## Phase 8: Video (optional)
 

@@ -1,5 +1,4 @@
 #Requires -Version 7
-#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Records the extension's ETW events (provider Parity.HevcExtension) and prints them.
@@ -13,6 +12,7 @@
 .EXAMPLE
     tools/Trace.ps1 -Seconds 30                       # use Explorer or Photos meanwhile
     tools/Trace.ps1 -Command { out\bin\x64\Release\WicDecodeCheck.exe samples }
+    tools/Trace.ps1 -Show $env:TEMP\parity-hevc.etl     # print a recorded trace again (no administrator)
 #>
 [CmdletBinding(DefaultParameterSetName = 'Wait')]
 param(
@@ -22,6 +22,9 @@ param(
     [Parameter(ParameterSetName = 'Command', Mandatory)]
     [scriptblock] $Command,
 
+    [Parameter(ParameterSetName = 'Show', Mandatory)]
+    [string] $Show,
+
     [string] $OutputFile = (Join-Path ([IO.Path]::GetTempPath()) 'parity-hevc.etl')
 )
 
@@ -29,6 +32,34 @@ $ErrorActionPreference = 'Stop'
 $provider = '{397fcabf-59de-5b48-244b-aa2307f3a1b9}'
 $session = 'ParityHevcExtension'
 
+# Prints the extension's events from a trace file. tracerpt decodes TraceLogging's self-describing
+# events; Get-WinEvent does not.
+function Show-Events([string] $etl) {
+    $xmlFile = [IO.Path]::ChangeExtension($etl, '.xml')
+    tracerpt $etl -o $xmlFile -of XML -y | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "tracerpt could not read $etl." }
+    $events = @(([xml](Get-Content $xmlFile -Raw)).Events.Event |
+        Where-Object { $_.System.Provider.Name -eq 'Parity.HevcExtension' })
+    $events | ForEach-Object {
+        [pscustomobject]@{
+            Time    = ([datetimeoffset]$_.System.TimeCreated.SystemTime).DateTime.ToString('HH:mm:ss.fff')
+            Process = $_.System.Execution.ProcessID
+            Event   = $_.RenderingInfo.Task
+            Fields  = @($_.EventData.Data | ForEach-Object { "$($_.Name)=$("$($_.'#text')".Trim())" }) -join ' '
+        }
+    } | Format-Table -AutoSize -Wrap
+    Write-Host "$($events.Count) event(s). Trace file: $etl"
+}
+
+if ($Show) {
+    Show-Events (Resolve-Path $Show).Path
+    return
+}
+
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Recording needs an elevated prompt (ETW trace sessions); -Show does not.'
+}
 logman stop $session -ets 2>$null | Out-Null
 Remove-Item $OutputFile -ErrorAction SilentlyContinue
 logman start $session -p $provider 0xFFFFFFFFFFFFFFFF 5 -o $OutputFile -ets | Out-Null
@@ -46,19 +77,4 @@ finally {
     logman stop $session -ets | Out-Null
 }
 
-$events = @(Get-WinEvent -Path $OutputFile -Oldest -ErrorAction SilentlyContinue)
-if ($events.Count -eq 0) {
-    Write-Host "No events recorded. Trace file: $OutputFile"
-    return
-}
-$events | ForEach-Object {
-    $xml = [xml]$_.ToXml()
-    $fields = @($xml.Event.EventData.Data | ForEach-Object { "$($_.Name)=$($_.'#text')" }) -join ' '
-    [pscustomobject]@{
-        Time    = $_.TimeCreated.ToString('HH:mm:ss.fff')
-        Process = $_.ProcessId
-        Event   = $(if ($_.TaskDisplayName) { $_.TaskDisplayName } else { $xml.Event.System.Task })
-        Fields  = $fields
-    }
-} | Format-Table -AutoSize -Wrap
-Write-Host "$($events.Count) event(s). Trace file: $OutputFile"
+Show-Events $OutputFile
