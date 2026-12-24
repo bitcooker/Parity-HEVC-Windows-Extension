@@ -2,11 +2,11 @@
 
 #include <cstdint>
 
-#include "HeifFile.h"
+#include "Picture.h"
 
 namespace parity::heif
 {
-    // Shrinks a picture to width x height by averaging the source pixels each target pixel covers
+    // Shrinks a picture to width x height, keeping its layout, by averaging the source pixels each target pixel covers
     // (a box filter), which avoids the aliasing of point sampling. Requires 0 < width <= source width
     // and 0 < height <= source height.
     [[nodiscard]] Picture Downscale(const Picture& source, uint32_t width, uint32_t height);

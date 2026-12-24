@@ -8,4 +8,4 @@ PowerShell 7 scripts:
 | `Install.ps1` | Copy the DLL to `%ProgramFiles%\Parity HEVC Extension` and register it (administrator) |
 | `Uninstall.ps1` | Unregister, restore previous registrations, remove files (administrator) |
 | `Show-WicDecoders.ps1` | List WIC decoders for HEIF and which one opens a given file |
-| `New-TestImages.ps1` | Regenerate the test pictures in `tests/data` (needs ImageMagick and Parity) |
+| `New-TestImages.ps1` | Regenerate the test pictures in `tests/data` (needs ImageMagick, Parity, and FFmpeg with libx265) |

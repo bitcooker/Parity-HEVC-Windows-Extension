@@ -11,7 +11,8 @@
 
 namespace parity::wic
 {
-    // WIC decoder for HEIF files whose primary picture is HEVC-coded. The primary picture is frame 0.
+    // WIC decoder for HEIF files whose primary picture is HEVC-coded. The primary picture is frame 0;
+    // other top-level HEVC pictures follow as further frames.
     class __declspec(uuid(PARITY_HEIF_DECODER_CLSID_TEXT)) HeifDecoder final
         : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
                                               IWICBitmapDecoder,

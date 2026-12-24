@@ -15,7 +15,6 @@ namespace parity::wic
 {
     namespace
     {
-        constexpr UINT kBytesPerPixel = 4;
         // HEIF carries no resolution; WIC's convention for unknown resolution is 96 DPI.
         constexpr double kDefaultDpi = 96.0;
 
@@ -113,15 +112,16 @@ namespace parity::wic
             return reader;
         }
 
-        // Copies a rectangle of a 4-byte-per-pixel picture after validating it against WIC's rules.
+        // Copies a rectangle of a picture; the arguments have been checked by ValidateCopy.
         HRESULT CopyRectangle(const heif::Picture& picture, const WICRect* rect, UINT stride, UINT bufferSize,
                               BYTE* buffer)
         {
+            const size_t bytesPerPixel = heif::BytesPerPixel(picture.layout);
             const WICRect full{0, 0, static_cast<INT>(picture.width), static_cast<INT>(picture.height)};
             const WICRect area = rect != nullptr ? *rect : full;
             const uint8_t* source = picture.pixels.data() + static_cast<size_t>(area.Y) * picture.stride +
-                                    static_cast<size_t>(area.X) * kBytesPerPixel;
-            const size_t rowBytes = static_cast<size_t>(area.Width) * kBytesPerPixel;
+                                    static_cast<size_t>(area.X) * bytesPerPixel;
+            const size_t rowBytes = static_cast<size_t>(area.Width) * bytesPerPixel;
             for (INT y = 0; y < area.Height; ++y)
             {
                 std::memcpy(buffer + static_cast<size_t>(y) * stride, source + static_cast<size_t>(y) * picture.stride,
@@ -132,8 +132,8 @@ namespace parity::wic
         }
 
         // Validates CopyPixels arguments for a picture of width x height; S_FALSE means nothing to copy.
-        HRESULT ValidateCopy(UINT width, UINT height, const WICRect* rect, UINT stride, UINT bufferSize,
-                             const BYTE* buffer)
+        HRESULT ValidateCopy(UINT width, UINT height, size_t bytesPerPixel, const WICRect* rect, UINT stride,
+                             UINT bufferSize, const BYTE* buffer)
         {
             RETURN_HR_IF_NULL(E_INVALIDARG, buffer);
             const WICRect area = rect != nullptr ? *rect : WICRect{0, 0, static_cast<INT>(width), static_cast<INT>(height)};
@@ -144,7 +144,7 @@ namespace parity::wic
             {
                 return S_FALSE;
             }
-            const uint64_t rowBytes = static_cast<uint64_t>(area.Width) * kBytesPerPixel;
+            const uint64_t rowBytes = static_cast<uint64_t>(area.Width) * bytesPerPixel;
             RETURN_HR_IF(E_INVALIDARG, stride < rowBytes);
             const uint64_t required = static_cast<uint64_t>(area.Height - 1) * stride + rowBytes;
             RETURN_HR_IF(WINCODEC_ERR_INSUFFICIENTBUFFER, bufferSize < required);
@@ -152,19 +152,38 @@ namespace parity::wic
         }
     }
 
-    HRESULT CreateThumbnailBitmap(heif::HeifFile& file, IWICBitmapSource** thumbnail) noexcept
+    WICPixelFormatGUID WicPixelFormat(heif::PixelLayout layout) noexcept
+    {
+        switch (layout)
+        {
+        case heif::PixelLayout::Bgra8:
+            return GUID_WICPixelFormat32bppBGRA;
+        case heif::PixelLayout::Pbgra8:
+            return GUID_WICPixelFormat32bppPBGRA;
+        case heif::PixelLayout::Rgbx16:
+            return GUID_WICPixelFormat64bppRGB;
+        case heif::PixelLayout::Rgba16:
+            return GUID_WICPixelFormat64bppRGBA;
+        case heif::PixelLayout::Prgba16:
+            return GUID_WICPixelFormat64bppPRGBA;
+        default:
+            return GUID_WICPixelFormat32bppBGR;
+        }
+    }
+
+    HRESULT CreateThumbnailBitmap(heif::HeifPicture& source, IWICBitmapSource** thumbnail) noexcept
     try
     {
         RETURN_HR_IF_NULL(E_INVALIDARG, thumbnail);
         *thumbnail = nullptr;
-        if (file.ThumbnailWidth() == 0)
+        if (source.ThumbnailWidth() == 0)
         {
             return WINCODEC_ERR_CODECNOTHUMBNAIL;
         }
-        const auto picture = file.DecodeThumbnail();
+        const auto picture = source.DecodeThumbnail();
         const auto factory = wil::CoCreateInstance<IWICImagingFactory>(CLSID_WICImagingFactory);
         wil::com_ptr<IWICBitmap> bitmap;
-        RETURN_IF_FAILED(factory->CreateBitmapFromMemory(picture->width, picture->height, GUID_WICPixelFormat32bppBGR,
+        RETURN_IF_FAILED(factory->CreateBitmapFromMemory(picture->width, picture->height, WicPixelFormat(picture->layout),
                                                          static_cast<UINT>(picture->stride),
                                                          static_cast<UINT>(picture->pixels.size()),
                                                          const_cast<BYTE*>(picture->pixels.data()), &bitmap));
@@ -173,7 +192,7 @@ namespace parity::wic
     }
     PARITY_CATCH_RETURN();
 
-    HeifFrame::HeifFrame(std::shared_ptr<heif::HeifFile> file) noexcept : file_(std::move(file))
+    HeifFrame::HeifFrame(std::shared_ptr<heif::HeifPicture> picture) noexcept : picture_(std::move(picture))
     {
     }
 
@@ -181,15 +200,15 @@ namespace parity::wic
     {
         RETURN_HR_IF_NULL(E_INVALIDARG, width);
         RETURN_HR_IF_NULL(E_INVALIDARG, height);
-        *width = file_->Width();
-        *height = file_->Height();
+        *width = picture_->Width();
+        *height = picture_->Height();
         return S_OK;
     }
 
     IFACEMETHODIMP HeifFrame::GetPixelFormat(WICPixelFormatGUID* pixelFormat)
     {
         RETURN_HR_IF_NULL(E_INVALIDARG, pixelFormat);
-        *pixelFormat = GUID_WICPixelFormat32bppBGR;
+        *pixelFormat = WicPixelFormat(picture_->Layout());
         return S_OK;
     }
 
@@ -210,12 +229,13 @@ namespace parity::wic
     IFACEMETHODIMP HeifFrame::CopyPixels(const WICRect* rect, UINT stride, UINT bufferSize, BYTE* buffer)
     try
     {
-        const HRESULT valid = ValidateCopy(file_->Width(), file_->Height(), rect, stride, bufferSize, buffer);
+        const HRESULT valid = ValidateCopy(picture_->Width(), picture_->Height(), heif::BytesPerPixel(picture_->Layout()),
+                                           rect, stride, bufferSize, buffer);
         if (valid != S_OK)
         {
             return FAILED(valid) ? valid : S_OK;
         }
-        return CopyRectangle(*file_->Decode(), rect, stride, bufferSize, buffer);
+        return CopyRectangle(*picture_->Decode(), rect, stride, bufferSize, buffer);
     }
     PARITY_CATCH_RETURN();
 
@@ -232,7 +252,7 @@ namespace parity::wic
     IFACEMETHODIMP HeifFrame::GetColorContexts(UINT count, IWICColorContext** colorContexts, UINT* actualCount)
     {
         RETURN_HR_IF_NULL(E_INVALIDARG, actualCount);
-        const auto profile = file_->IccProfile();
+        const auto profile = picture_->IccProfile();
         *actualCount = profile.empty() ? 0 : 1;
         if (profile.empty() || count == 0)
         {
@@ -244,7 +264,7 @@ namespace parity::wic
 
     IFACEMETHODIMP HeifFrame::GetThumbnail(IWICBitmapSource** thumbnail)
     {
-        return CreateThumbnailBitmap(*file_, thumbnail);
+        return CreateThumbnailBitmap(*picture_, thumbnail);
     }
 
     const HeifFrame::Readers& HeifFrame::MetadataReaders()
@@ -255,21 +275,21 @@ namespace parity::wic
             Readers readers;
             const auto factory = wil::CoCreateInstance<IWICComponentFactory>(CLSID_WICImagingFactory);
             // A block WIC cannot parse is left out rather than failing the whole frame.
-            if (!file_->Exif().empty())
+            if (!picture_->Exif().empty())
             {
                 try
                 {
-                    readers.push_back(CreateExifReader(factory.get(), file_->Exif()));
+                    readers.push_back(CreateExifReader(factory.get(), picture_->Exif()));
                 }
                 catch (const wil::ResultException&)
                 {
                 }
             }
-            if (!file_->Xmp().empty())
+            if (!picture_->Xmp().empty())
             {
                 try
                 {
-                    readers.push_back(CreateXmpReader(factory.get(), file_->Xmp()));
+                    readers.push_back(CreateXmpReader(factory.get(), picture_->Xmp()));
                 }
                 catch (const wil::ResultException&)
                 {
@@ -327,9 +347,9 @@ namespace parity::wic
 
     std::shared_ptr<const heif::Picture> HeifFrame::ScaledPicture(UINT width, UINT height)
     {
-        if (width == file_->Width() && height == file_->Height())
+        if (width == picture_->Width() && height == picture_->Height())
         {
-            return file_->Decode();
+            return picture_->Decode();
         }
         {
             const std::lock_guard lock(scaledMutex_);
@@ -342,27 +362,28 @@ namespace parity::wic
         // Use the embedded thumbnail when it is at least as large as requested and has the same shape;
         // otherwise scale the full picture.
         std::shared_ptr<const heif::Picture> source;
-        const uint32_t thumbnailWidth = file_->ThumbnailWidth();
-        const uint32_t thumbnailHeight = file_->ThumbnailHeight();
-        const double aspect = double(file_->Width()) / file_->Height();
+        const uint32_t thumbnailWidth = picture_->ThumbnailWidth();
+        const uint32_t thumbnailHeight = picture_->ThumbnailHeight();
+        const double aspect = double(picture_->Width()) / picture_->Height();
         if (thumbnailWidth >= width && thumbnailHeight >= height &&
             std::abs(double(thumbnailWidth) / thumbnailHeight - aspect) < aspect * 0.02)
         {
             try
             {
-                source = file_->DecodeThumbnail();
+                source = picture_->DecodeThumbnail();
             }
-            catch (const heif::Error&)
+            catch (const std::exception&)
             {
+                // A thumbnail that fails to decode is not fatal: the full picture is used.
             }
         }
         if (!source)
         {
             // The full picture is shrunk in YCbCr before converting to RGB unless it is decoded already
             // or the reduction is small.
-            if (!file_->IsDecoded() && width * 2 <= file_->Width() && height * 2 <= file_->Height())
+            if (!picture_->IsDecoded() && width * 2 <= picture_->Width() && height * 2 <= picture_->Height())
             {
-                if (auto reduced = file_->DecodeDownscaled(width, height))
+                if (auto reduced = picture_->DecodeDownscaled(width, height))
                 {
                     auto scaled = std::make_shared<const heif::Picture>(std::move(*reduced));
                     const std::lock_guard lock(scaledMutex_);
@@ -370,7 +391,7 @@ namespace parity::wic
                     return scaled;
                 }
             }
-            source = file_->Decode();
+            source = picture_->Decode();
         }
 
         auto scaled = std::make_shared<const heif::Picture>(heif::Downscale(*source, width, height));
@@ -385,17 +406,25 @@ namespace parity::wic
     try
     {
         RETURN_HR_IF(WINCODEC_ERR_UNSUPPORTEDOPERATION, transform != WICBitmapTransformRotate0);
-        RETURN_HR_IF(E_INVALIDARG, width == 0 || height == 0 || width > file_->Width() || height > file_->Height());
+        RETURN_HR_IF(E_INVALIDARG, width == 0 || height == 0 || width > picture_->Width() || height > picture_->Height());
+        heif::PixelLayout layout = picture_->Layout();
         if (pixelFormat != nullptr)
         {
-            RETURN_HR_IF(WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT, *pixelFormat != GUID_WICPixelFormat32bppBGR);
+            const auto requested = OfferedLayout(*pixelFormat);
+            RETURN_HR_IF(WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT, !requested);
+            layout = *requested;
         }
-        const HRESULT valid = ValidateCopy(width, height, rect, stride, bufferSize, buffer);
+        const HRESULT valid = ValidateCopy(width, height, heif::BytesPerPixel(layout), rect, stride, bufferSize, buffer);
         if (valid != S_OK)
         {
             return FAILED(valid) ? valid : S_OK;
         }
-        return CopyRectangle(*ScaledPicture(width, height), rect, stride, bufferSize, buffer);
+        const auto scaled = ScaledPicture(width, height);
+        if (scaled->layout == layout)
+        {
+            return CopyRectangle(*scaled, rect, stride, bufferSize, buffer);
+        }
+        return CopyRectangle(heif::ConvertLayout(*scaled, layout), rect, stride, bufferSize, buffer);
     }
     PARITY_CATCH_RETURN();
 
@@ -404,18 +433,41 @@ namespace parity::wic
         RETURN_HR_IF_NULL(E_INVALIDARG, width);
         RETURN_HR_IF_NULL(E_INVALIDARG, height);
         // Any size up to the full size can be produced; scaling up is left to the caller.
-        if (*width == 0 || *height == 0 || *width > file_->Width() || *height > file_->Height())
+        if (*width == 0 || *height == 0 || *width > picture_->Width() || *height > picture_->Height())
         {
-            *width = file_->Width();
-            *height = file_->Height();
+            *width = picture_->Width();
+            *height = picture_->Height();
         }
         return S_OK;
+    }
+
+    std::optional<heif::PixelLayout> HeifFrame::OfferedLayout(const WICPixelFormatGUID& format) const noexcept
+    {
+        // The frame's own layout, and what it converts to without changing premultiplication: 8-bit
+        // BGR for any picture, and the other depth with or without alpha.
+        const heif::PixelLayout own = picture_->Layout();
+        const bool premultiplied = own == heif::PixelLayout::Pbgra8 || own == heif::PixelLayout::Prgba16;
+        const bool alpha = heif::HasAlpha(own);
+        for (const heif::PixelLayout layout :
+             {own, heif::PixelLayout::Bgrx8, heif::PixelLayout::Rgbx16,
+              premultiplied ? heif::PixelLayout::Pbgra8 : heif::PixelLayout::Bgra8,
+              premultiplied ? heif::PixelLayout::Prgba16 : heif::PixelLayout::Rgba16})
+        {
+            if (WicPixelFormat(layout) == format && (layout == own || !heif::HasAlpha(layout) || alpha))
+            {
+                return layout;
+            }
+        }
+        return std::nullopt;
     }
 
     IFACEMETHODIMP HeifFrame::GetClosestPixelFormat(WICPixelFormatGUID* pixelFormat)
     {
         RETURN_HR_IF_NULL(E_INVALIDARG, pixelFormat);
-        *pixelFormat = GUID_WICPixelFormat32bppBGR;
+        if (!OfferedLayout(*pixelFormat))
+        {
+            *pixelFormat = WicPixelFormat(picture_->Layout());
+        }
         return S_OK;
     }
 

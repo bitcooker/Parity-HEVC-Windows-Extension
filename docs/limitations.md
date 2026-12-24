@@ -45,18 +45,19 @@ Consequences for the plan:
 - **x64 only.** 32-bit programs and ARM64 Windows are not served.
 - **HEVC only.** AVIF and other HEIF codecs are not included (Windows' AV1 extension
   handles AVIF).
-- **No HDR display.** HDR pictures (PQ, HLG, gain maps) are shown tone-mapped to SDR;
-  Windows' HDR photo pipeline is not reachable from a WIC decoder.
+- **No HDR display.** HDR pictures (PQ, HLG) are shown tone-mapped to SDR; Windows' HDR
+  photo pipeline is not reachable from a WIC decoder. Gain maps (Apple, Ultra HDR) are
+  ignored: the SDR base picture is shown.
+- **Tone mapping** follows BT.2408 (reference white 203 cd/m2 becomes SDR white) and the
+  BT.2390 curve, per colour channel, so very bright saturated colours can shift slightly
+  in hue. PQ content is assumed to peak at its MaxCLL, or 1000 cd/m2 when the file does
+  not say; HLG is shown as on a 1000 cd/m2 display, with the system gamma applied per
+  channel.
 - **Depth maps, gain maps and portrait mattes** are not exposed.
 - **Live Photos and Motion Photos** show the still picture only.
 - **CPU decoding until phase 6.** GPU decoding is optional and comes late.
 - **Not distributable.** See [legal.md](legal.md).
 
-Until phase 5:
-
-- Pictures are delivered as 8-bit `32bppBGR`: 10-bit pictures are reduced to 8 bits and
-  an alpha channel is ignored.
-- PQ and HLG pictures are not tone-mapped, so they look flat.
 
 Behaviour worth knowing:
 
@@ -82,7 +83,7 @@ Behaviour worth knowing:
   reporting more capabilities. Microsoft's decoder reports `0x1A` (all images, metadata,
   thumbnail); ours reported `0x6` (all and some images) and lost. Reporting metadata and
   thumbnail support as well (`0x1E`) makes WIC choose ours, verified with a test build.
-  Both features are implemented in phase 3. Pattern position and container format GUID
+  Both features are implemented. Pattern position and container format GUID
   made no difference. Whether ours also wins against CopyTrans was not tested.
 - **Phase 2, Paint.** The Windows 11 Paint app (packaged) uses our decoder through WIC
   for size, format and metadata (traced: it queries about 100 `System.*` properties and

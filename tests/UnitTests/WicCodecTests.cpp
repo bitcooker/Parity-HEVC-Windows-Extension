@@ -345,6 +345,61 @@ namespace
         EXPECT_EQ(decoder_->GetThumbnail(&thumbnail), WINCODEC_ERR_CODECNOTHUMBNAIL);
     }
 
+    TEST_F(WicDecoding, Delivers10BitPicturesAs64bppRgb)
+    {
+        Open(L"10bit.heic");
+
+        WICPixelFormatGUID format{};
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetPixelFormat(&format));
+        EXPECT_EQ(format, GUID_WICPixelFormat64bppRGB);
+        std::vector<uint8_t> pixels(96 * 8 * 64);
+        ASSERT_HRESULT_SUCCEEDED(frame_->CopyPixels(nullptr, 96 * 8, static_cast<UINT>(pixels.size()), pixels.data()));
+        const auto* red = reinterpret_cast<const uint16_t*>(pixels.data() + 16 * 96 * 8 + 24 * 8);
+        EXPECT_NEAR(red[0], 0xDC * 257, 600);
+        EXPECT_NEAR(red[1], 0x28 * 257, 600);
+
+        // Scaled copies can also be delivered as 32bppBGR, which thumbnail callers ask for.
+        const auto transform = frame_.query<IWICBitmapSourceTransform>();
+        WICPixelFormatGUID bgr = GUID_WICPixelFormat32bppBGR;
+        ASSERT_HRESULT_SUCCEEDED(transform->GetClosestPixelFormat(&bgr));
+        EXPECT_EQ(bgr, GUID_WICPixelFormat32bppBGR);
+        std::vector<uint8_t> scaled(48 * 4 * 32);
+        ASSERT_HRESULT_SUCCEEDED(transform->CopyPixels(nullptr, 48, 32, &bgr, WICBitmapTransformRotate0, 48 * 4,
+                                                       static_cast<UINT>(scaled.size()), scaled.data()));
+        ExpectQuadrants(scaled.data(), 48 * 4, 48, 32);
+        WICPixelFormatGUID rgba = GUID_WICPixelFormat32bppBGRA;
+        EXPECT_HRESULT_SUCCEEDED(transform->GetClosestPixelFormat(&rgba));
+        EXPECT_EQ(rgba, GUID_WICPixelFormat64bppRGB) << "no alpha to offer";
+    }
+
+    TEST_F(WicDecoding, DeliversAlphaAs32bppBgra)
+    {
+        Open(L"alpha.heic");
+
+        WICPixelFormatGUID format{};
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetPixelFormat(&format));
+        EXPECT_EQ(format, GUID_WICPixelFormat32bppBGRA);
+        const auto pixels = CopyAll();
+        EXPECT_EQ(pixels[48 * 96 * 4 + 72 * 4 + 3], 0);
+    }
+
+    TEST_F(WicDecoding, OffersFurtherPicturesAsFrames)
+    {
+        Open(L"multi.heic");
+
+        UINT count = 0;
+        ASSERT_HRESULT_SUCCEEDED(decoder_->GetFrameCount(&count));
+        EXPECT_EQ(count, 2u);
+        wil::com_ptr<IWICBitmapFrameDecode> second;
+        ASSERT_HRESULT_SUCCEEDED(decoder_->GetFrame(1, &second));
+        UINT width = 0;
+        UINT height = 0;
+        ASSERT_HRESULT_SUCCEEDED(second->GetSize(&width, &height));
+        EXPECT_EQ(width, 48u);
+        EXPECT_EQ(height, 32u);
+        wil::com_ptr<IWICBitmapFrameDecode> missing;
+        EXPECT_EQ(decoder_->GetFrame(2, &missing), WINCODEC_ERR_FRAMEMISSING);
+    }
     TEST_F(WicDecoding, RejectsSecondInitializeAndMissingFrames)
     {
         Open(L"orientation-1.heic");
@@ -491,7 +546,8 @@ namespace
         EXPECT_EQ(String(DecoderKey(), L"Vendor"), parity::wic::kVendorGuid);
         EXPECT_EQ(String(DecoderKey(), L"FileExtensions"), L".heic,.heif,.hif");
         EXPECT_TRUE(KeyExists(DecoderKey() + L"\\Formats\\{6FDDC324-4E03-4BFE-B185-3D77768DC90E}"));
-        EXPECT_FALSE(KeyExists(DecoderKey() + L"\\Formats\\{6FDDC324-4E03-4BFE-B185-3D77768DC90F}"));
+        EXPECT_TRUE(KeyExists(DecoderKey() + L"\\Formats\\{6FDDC324-4E03-4BFE-B185-3D77768DC90F}"));
+        EXPECT_TRUE(KeyExists(DecoderKey() + L"\\Formats\\{6FDDC324-4E03-4BFE-B185-3D77768DC916}"));
 
         const auto instance = CategoryInstances() + L"\\" + parity::wic::kDecoderClsid;
         EXPECT_EQ(String(instance, L"CLSID"), parity::wic::kDecoderClsid);

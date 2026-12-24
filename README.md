@@ -14,9 +14,10 @@ programs. Paint is the exception: it insists on Microsoft's own HEIF decoder (se
 
 ## Status
 
-Phases 1 to 4 done. `ParityHeif.dll` decodes the primary picture of HEIC files through
-WIC (single pictures and grids, with rotation, mirroring and cropping applied, and ICC
-and nclx colour handling), exposes EXIF and XMP metadata for Explorer's Details columns,
+Phases 1 to 5 done. `ParityHeif.dll` decodes HEIC files through WIC: single pictures and
+grids, with rotation, mirroring and cropping applied; 8- and 10-bit, alpha, HDR (PQ and
+HLG, tone-mapped to SDR), further pictures as frames; ICC and nclx colour handling. It
+exposes EXIF and XMP metadata for Explorer's Details columns,
 and serves thumbnails from the embedded HEIF thumbnail or a scaled decode. The Photos
 app uses it; Paint needs the optional phase 8.
 [docs/plan.md](docs/plan.md) lists the phases and the check that closes each one;
@@ -56,6 +57,7 @@ src/HevcDecoderMft/  optional, later: HEVC Media Foundation decoder
 tests/UnitTests/     GoogleTest unit tests for src/Common and the codec classes
 tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the shell
 tests/data/          generated test pictures (tools/New-TestImages.ps1)
+tests/Tools/HeifMux/ wraps raw HEVC into HEIF, for test pictures Parity cannot make
 tools/               install, uninstall and diagnostic scripts
 samples/             local test images (not committed)
 docs/                documentation

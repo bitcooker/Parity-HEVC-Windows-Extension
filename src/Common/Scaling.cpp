@@ -29,37 +29,41 @@ namespace parity::heif
             return spans;
         }
 
+        // Averages all four channels (colour, and alpha or the unused channel) of 8- or 16-bit pixels.
+        template <typename Channel>
         void ScaleRows(const Picture& source, Picture& target, const std::vector<Span>& columns,
                        const std::vector<Span>& rows, uint32_t firstRow, uint32_t lastRow)
         {
-            std::vector<uint64_t> sums(size_t{target.width} * 3);
+            std::vector<uint64_t> sums(size_t{target.width} * 4);
             for (uint32_t y = firstRow; y < lastRow; ++y)
             {
                 std::fill(sums.begin(), sums.end(), uint64_t{0});
                 for (uint32_t sy = rows[y].first; sy < rows[y].last; ++sy)
                 {
-                    const uint8_t* line = source.pixels.data() + size_t{sy} * source.stride;
+                    const auto* line = reinterpret_cast<const Channel*>(source.pixels.data() + size_t{sy} * source.stride);
                     for (uint32_t x = 0; x < target.width; ++x)
                     {
-                        uint64_t* sum = sums.data() + size_t{x} * 3;
+                        uint64_t* sum = sums.data() + size_t{x} * 4;
                         for (uint32_t sx = columns[x].first; sx < columns[x].last; ++sx)
                         {
-                            sum[0] += line[sx * 4 + 0];
-                            sum[1] += line[sx * 4 + 1];
-                            sum[2] += line[sx * 4 + 2];
+                            const Channel* pixel = line + size_t{sx} * 4;
+                            sum[0] += pixel[0];
+                            sum[1] += pixel[1];
+                            sum[2] += pixel[2];
+                            sum[3] += pixel[3];
                         }
                     }
                 }
-                uint8_t* out = target.pixels.data() + size_t{y} * target.stride;
+                auto* out = reinterpret_cast<Channel*>(target.pixels.data() + size_t{y} * target.stride);
                 const uint32_t height = rows[y].last - rows[y].first;
                 for (uint32_t x = 0; x < target.width; ++x)
                 {
                     const uint64_t count = uint64_t{height} * (columns[x].last - columns[x].first);
-                    const uint64_t* sum = sums.data() + size_t{x} * 3;
-                    out[x * 4 + 0] = static_cast<uint8_t>((sum[0] + count / 2) / count);
-                    out[x * 4 + 1] = static_cast<uint8_t>((sum[1] + count / 2) / count);
-                    out[x * 4 + 2] = static_cast<uint8_t>((sum[2] + count / 2) / count);
-                    out[x * 4 + 3] = 0xFF;
+                    const uint64_t* sum = sums.data() + size_t{x} * 4;
+                    for (size_t channel = 0; channel < 4; ++channel)
+                    {
+                        out[size_t{x} * 4 + channel] = static_cast<Channel>((sum[channel] + count / 2) / count);
+                    }
                 }
             }
         }
@@ -72,19 +76,21 @@ namespace parity::heif
             throw std::invalid_argument("Downscale: invalid target size");
         }
 
-        Picture target;
-        target.width = width;
-        target.height = height;
-        target.stride = size_t{width} * 4;
-        target.pixels.resize(target.stride * height);
+        Picture target = Picture::Allocate(width, height, source.layout);
         const auto columns = Spans(source.width, width);
         const auto rows = Spans(source.height, height);
-
-        ForEachRowBand(height, source.pixels.size(),
-                       [&](uint32_t first, uint32_t last) { ScaleRows(source, target, columns, rows, first, last); });
+        ForEachRowBand(height, source.pixels.size(), [&](uint32_t first, uint32_t last) {
+            if (IsWide(source.layout))
+            {
+                ScaleRows<uint16_t>(source, target, columns, rows, first, last);
+            }
+            else
+            {
+                ScaleRows<uint8_t>(source, target, columns, rows, first, last);
+            }
+        });
         return target;
     }
-
     void DownscalePlane(const uint8_t* source, size_t sourceStride, uint32_t sourceWidth, uint32_t sourceHeight,
                         uint8_t* target, uint32_t targetWidth, uint32_t targetHeight)
     {

@@ -9,19 +9,29 @@
     rotation and mirroring, copies ICC profiles byte for byte, and writes pictures above 8.9 megapixels
     as grids. The outputs are committed, so this script is only needed to change them.
 
+    Pictures Parity cannot make (10-bit, HDR, alpha, several pictures) are written as raw HEVC by
+    FFmpeg's x265 encoder, losslessly, and wrapped into HEIF by HeifMux (tests/Tools/HeifMux).
+
     Every picture shows four quadrants, as displayed: red top left, green top right, blue bottom left,
     light grey bottom right. Tests check the quadrant colours, which reveals wrong rotation, mirroring,
-    channel order and cropping.
+    channel order and cropping. The HDR pictures show grey levels and red instead (see tests/data).
 
 .PARAMETER Parity
     Path of parity.exe. Defaults to a build in the sibling Parity repository.
 
+.PARAMETER Set
+    Which pictures to make: those converted by Parity, those muxed by HeifMux, or all.
+
 .EXAMPLE
     tools/New-TestImages.ps1
+    tools/New-TestImages.ps1 -Set Muxed
 #>
 [CmdletBinding()]
 param(
-    [string] $Parity
+    [string] $Parity,
+
+    [ValidateSet('All', 'Parity', 'Muxed')]
+    [string] $Set = 'All'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,11 +42,20 @@ if (-not $Parity) {
     $Parity = Get-ChildItem (Join-Path $repoRoot '..\Parity\build') -Recurse -Filter parity.exe -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 }
-if (-not $Parity -or -not (Test-Path $Parity)) {
+if ($Set -ne 'Muxed' -and (-not $Parity -or -not (Test-Path $Parity))) {
     throw 'parity.exe not found. Build the Parity repository or pass -Parity.'
 }
 if (-not (Get-Command magick -ErrorAction SilentlyContinue)) {
     throw 'ImageMagick (magick) is required.'
+}
+$heifMux = Join-Path $repoRoot 'out\bin\x64\Release\HeifMux.exe'
+if ($Set -ne 'Parity') {
+    if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+        throw 'FFmpeg with libx265 is required.'
+    }
+    if (-not (Test-Path $heifMux)) {
+        throw "$heifMux not found. Build the solution first: tools/Build.ps1"
+    }
 }
 
 function Invoke-Native {
@@ -127,11 +146,58 @@ function New-TestIccProfile([string] $Path) {
     [IO.File]::WriteAllBytes($Path, (Join-Bytes $header $table.ToArray() $data.ToArray()))
 }
 
+# Writes a binary PPM with 16 bits per channel. 'Pixel' maps (x, y) to three values from 0 to 65535.
+function New-Ppm16([int] $Width, [int] $Height, [string] $Path, [scriptblock] $Pixel) {
+    # One LF after each field: PPM allows a single whitespace byte before the pixel data.
+    $header = [Text.Encoding]::ASCII.GetBytes("P6`n$Width $Height`n65535`n")
+    $data = [byte[]]::new($Width * $Height * 6)
+    $i = 0
+    for ($y = 0; $y -lt $Height; $y++) {
+        for ($x = 0; $x -lt $Width; $x++) {
+            foreach ($value in (& $Pixel $x $y)) {
+                $v = [int][math]::Round([math]::Min([math]::Max($value, 0), 65535))
+                $data[$i++] = [byte]($v -shr 8)
+                $data[$i++] = [byte]($v -band 0xFF)
+            }
+        }
+    }
+    [IO.File]::WriteAllBytes((Join-Path (Get-Location) $Path), [byte[]]($header + $data))
+}
+
+# Quadrant colours as 16-bit values, chosen by position.
+function Get-Quadrant([int] $X, [int] $Y, [int] $Width, [int] $Height, $TopLeft, $TopRight, $BottomLeft, $BottomRight) {
+    $right = $X -ge [math]::Floor($Width / 2)
+    $bottom = $Y -ge [math]::Floor($Height / 2)
+    if ($bottom) { if ($right) { $BottomRight } else { $BottomLeft } } else { if ($right) { $TopRight } else { $TopLeft } }
+}
+
+function ConvertTo-Pq([double] $Nits) {
+    $m1 = 2610 / 16384; $m2 = 2523 / 4096 * 128; $c1 = 3424 / 4096; $c2 = 2413 / 4096 * 32; $c3 = 2392 / 4096 * 32
+    $y = [math]::Pow($Nits / 10000, $m1)
+    [math]::Pow(($c1 + $c2 * $y) / (1 + $c3 * $y), $m2)
+}
+
+function ConvertTo-Hlg([double] $Scene) {
+    $a = 0.17883277; $b = 0.28466892; $c = 0.55991073
+    if ($Scene -le 1 / 12) { [math]::Sqrt(3 * $Scene) } else { $a * [math]::Log(12 * $Scene - $b) + $c }
+}
+
+# Encodes a PPM or PGM losslessly to raw HEVC with x265, in full range with the given signalling.
+function ConvertTo-Hevc([string] $Source, [string] $Target, [string] $PixelFormat, [string] $Matrix,
+                        [string] $Primaries, [string] $Transfer, [string] $MatrixName) {
+    $filter = if ($PixelFormat -eq 'gray') { 'format=gray' } else { "scale=out_color_matrix=${Matrix}:out_range=full,format=$PixelFormat" }
+    $x265 = "log-level=error:lossless=1:range=full"
+    if ($Primaries) { $x265 += ":colorprim=${Primaries}:transfer=${Transfer}:colormatrix=$MatrixName" }
+    Invoke-Native ffmpeg @('-hide_banner', '-loglevel', 'error', '-y', '-i', $Source, '-vf', $filter, '-c:v', 'libx265',
+        '-x265-params', $x265, '-frames:v', '1', '-f', 'hevc', $Target)
+}
+
 $work = Join-Path ([IO.Path]::GetTempPath()) "parity-hevc-testimages-$PID"
 New-Item -ItemType Directory -Force -Path $work, $dataDir | Out-Null
 try {
     Push-Location $work
 
+    if ($Set -ne 'Muxed') {
     # Small single-image pictures, one per EXIF orientation. The stored pixels are the displayed
     # picture transformed by the inverse of the orientation, so all of them display the same.
     New-Quadrants 96 64 'canonical.png'
@@ -160,6 +226,47 @@ try {
 
     # Not HEVC: an AVIF file, which the decoder must decline.
     Invoke-Native magick @('canonical.png', (Join-Path $dataDir 'not-hevc.avif'))
+    }
+
+    if ($Set -ne 'Parity') {
+        $red = @((0xDC * 257), (0x28 * 257), (0x28 * 257)); $green = @((0x28 * 257), (0xC8 * 257), (0x3C * 257))
+        $blue = @((0x28 * 257), (0x3C * 257), (0xDC * 257)); $grey = @((0xF0 * 257), (0xF0 * 257), (0xF0 * 257))
+        $quadrants = { param($x, $y) Get-Quadrant $x $y 96 64 $red $green $blue $grey }
+
+        # 10-bit SDR (BT.709, sRGB curve), and a grey ramp that 8 bits would show in 256 steps.
+        New-Ppm16 96 64 'quadrants.ppm' $quadrants
+        ConvertTo-Hevc 'quadrants.ppm' '10bit.hevc' 'yuv420p10le' 'bt709' 'bt709' 'iec61966-2-1' 'bt709'
+        Invoke-Native $heifMux @('--out', (Join-Path $dataDir '10bit.heic'), '--image', '10bit.hevc', '--nclx', '1,13,1,1')
+        New-Ppm16 1024 16 'ramp.ppm' { param($x, $y) $v = $x * 65535 / 1023; @($v, $v, $v) }
+        ConvertTo-Hevc 'ramp.ppm' 'ramp.hevc' 'yuv444p10le' 'bt709' 'bt709' 'iec61966-2-1' 'bt709'
+        Invoke-Native $heifMux @('--out', (Join-Path $dataDir 'gradient-10bit.heic'), '--image', 'ramp.hevc', '--nclx', '1,13,1,1')
+
+        # HDR, BT.2020 primaries: grey at 100, 203 (reference white) and 1000 cd/m2, and sRGB's red at
+        # 100 cd/m2. PQ stores light levels; HLG stores scene light (0.75 is reference white).
+        $sRgbRedIn2020 = @(0.6274, 0.0691, 0.0164)
+        $pq = { param([double] $nits) (ConvertTo-Pq $nits) * 65535 }
+        New-Ppm16 96 64 'pq.ppm' { param($x, $y)
+            Get-Quadrant $x $y 96 64 (@(100, 100, 100) | % { & $pq $_ }) (@(203, 203, 203) | % { & $pq $_ }) (@(1000, 1000, 1000) | % { & $pq $_ }) ($sRgbRedIn2020 | % { & $pq ($_ * 100) }) }
+        ConvertTo-Hevc 'pq.ppm' 'pq.hevc' 'yuv420p10le' 'bt2020' 'bt2020' 'smpte2084' 'bt2020nc'
+        Invoke-Native $heifMux @('--out', (Join-Path $dataDir 'pq.heic'), '--image', 'pq.hevc', '--nclx', '9,16,9,1')
+        New-Ppm16 96 64 'hlg.ppm' { param($x, $y)
+            Get-Quadrant $x $y 96 64 @(32768, 32768, 32768) @(49151, 49151, 49151) @(65535, 65535, 65535) ($sRgbRedIn2020 | % { (ConvertTo-Hlg ($_ * 0.265)) * 65535 }) }
+        ConvertTo-Hevc 'hlg.ppm' 'hlg.hevc' 'yuv420p10le' 'bt2020' 'bt2020' 'arib-std-b67' 'bt2020nc'
+        Invoke-Native $heifMux @('--out', (Join-Path $dataDir 'hlg.heic'), '--image', 'hlg.hevc', '--nclx', '9,18,9,1')
+
+        # Alpha: opaque, half and fully transparent quadrants, coded as an auxiliary picture.
+        ConvertTo-Hevc 'quadrants.ppm' 'colour8.hevc' 'yuv420p' 'bt709' 'bt709' 'iec61966-2-1' 'bt709'
+        Invoke-Native magick @('-size', '96x64', 'xc:white', '-fill', 'gray50', '-draw', 'rectangle 48,0 95,31',
+            '-fill', 'black', '-draw', 'rectangle 48,32 95,63', '-depth', '8', 'alpha.pgm')
+        ConvertTo-Hevc 'alpha.pgm' 'alpha.hevc' 'gray' '' '' '' ''
+        Invoke-Native $heifMux @('--out', (Join-Path $dataDir 'alpha.heic'), '--image', 'colour8.hevc', '--nclx', '1,13,1,1', '--alpha', 'alpha.hevc')
+
+        # Two top-level pictures: the quadrants (primary) and a 48 x 32 blue one.
+        New-Ppm16 48 32 'blue.ppm' { param($x, $y) $blue }
+        ConvertTo-Hevc 'blue.ppm' 'blue.hevc' 'yuv420p' 'bt709' 'bt709' 'iec61966-2-1' 'bt709'
+        Invoke-Native $heifMux @('--out', (Join-Path $dataDir 'multi.heic'), '--image', 'colour8.hevc', '--nclx', '1,13,1,1',
+            '--image', 'blue.hevc', '--nclx', '1,13,1,1')
+    }
 }
 finally {
     Pop-Location

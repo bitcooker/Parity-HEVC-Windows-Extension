@@ -19,9 +19,14 @@ namespace parity::wic
         constexpr wchar_t kClassesRoot[] = L"SOFTWARE\\Classes\\CLSID\\";
         constexpr wchar_t kDecoderCategory[] = L"{7ED96837-96F0-4812-B211-F13C24117ED3}";
         constexpr wchar_t kContainerFormatHeif[] = L"{E1E62521-6787-405B-A339-500715B5763F}";
-        // Pixel formats the decoder produces. 32bppBGRA follows with alpha support (phase 5).
+        // Pixel formats the decoder produces (see HeifFrame).
         constexpr std::array kPixelFormats{
             L"{6FDDC324-4E03-4BFE-B185-3D77768DC90E}", // GUID_WICPixelFormat32bppBGR
+            L"{6FDDC324-4E03-4BFE-B185-3D77768DC90F}", // GUID_WICPixelFormat32bppBGRA
+            L"{6FDDC324-4E03-4BFE-B185-3D77768DC910}", // GUID_WICPixelFormat32bppPBGRA
+            L"{A1182111-186D-4D42-BC6A-9C8303A8DFF9}", // GUID_WICPixelFormat64bppRGB
+            L"{6FDDC324-4E03-4BFE-B185-3D77768DC916}", // GUID_WICPixelFormat64bppRGBA
+            L"{6FDDC324-4E03-4BFE-B185-3D77768DC917}", // GUID_WICPixelFormat64bppPRGBA
         };
 
         // Major brands of HEIF files with HEVC pictures (ISO/IEC 23008-12). Each becomes a pattern that
@@ -93,7 +98,7 @@ namespace parity::wic
             SetDword(decoder.get(), L"SupportAnimation", 0);
             SetDword(decoder.get(), L"SupportChromakey", 0);
             SetDword(decoder.get(), L"SupportLossless", 0);
-            SetDword(decoder.get(), L"SupportMultiframe", 0);
+            SetDword(decoder.get(), L"SupportMultiframe", 1);
 
             const auto server = CreateKey(decoder.get(), L"InprocServer32");
             SetString(server.get(), nullptr, modulePath);

@@ -15,6 +15,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "UnitTests", "tests\UnitTest
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "WicDecodeCheck", "tests\Integration\WicDecodeCheck\WicDecodeCheck.vcxproj", "{E7A94C21-5B3D-4F86-9C0A-7D1E2F3A4B96}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "HeifMux", "tests\Tools\HeifMux\HeifMux.vcxproj", "{3F8B6D2A-1C4E-4A9F-B7D5-8E2C0A6F4B13}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -37,6 +39,10 @@ Global
 		{E7A94C21-5B3D-4F86-9C0A-7D1E2F3A4B96}.Debug|x64.Build.0 = Debug|x64
 		{E7A94C21-5B3D-4F86-9C0A-7D1E2F3A4B96}.Release|x64.ActiveCfg = Release|x64
 		{E7A94C21-5B3D-4F86-9C0A-7D1E2F3A4B96}.Release|x64.Build.0 = Release|x64
+		{3F8B6D2A-1C4E-4A9F-B7D5-8E2C0A6F4B13}.Debug|x64.ActiveCfg = Debug|x64
+		{3F8B6D2A-1C4E-4A9F-B7D5-8E2C0A6F4B13}.Debug|x64.Build.0 = Debug|x64
+		{3F8B6D2A-1C4E-4A9F-B7D5-8E2C0A6F4B13}.Release|x64.ActiveCfg = Release|x64
+		{3F8B6D2A-1C4E-4A9F-B7D5-8E2C0A6F4B13}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -46,6 +52,7 @@ Global
 		{8B1F0D6E-3A52-4C97-B4E8-5D2A9C7F1E03} = {A0D9E4B2-6C1F-4E3A-9B57-1F2E3D4C5B60}
 		{C5D7A3E1-9F24-4B68-8E1C-6A0B2D4F7C95} = {B1E0F5C3-7D2A-4F4B-8C68-2A3F4E5D6C71}
 		{E7A94C21-5B3D-4F86-9C0A-7D1E2F3A4B96} = {B1E0F5C3-7D2A-4F4B-8C68-2A3F4E5D6C71}
+		{3F8B6D2A-1C4E-4A9F-B7D5-8E2C0A6F4B13} = {B1E0F5C3-7D2A-4F4B-8C68-2A3F4E5D6C71}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {D2F1A6B4-8E3B-4A5C-9D79-3B4A5F6E7D82}

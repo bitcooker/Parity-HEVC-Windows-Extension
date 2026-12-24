@@ -63,9 +63,13 @@ thin COM layer: it translates WIC calls into `Common` calls, and exceptions into
 2. **Open.** libheif parses the boxes within its security limits (and ours: at most
    16384 x 16384 pixels). The primary picture is frame 0; it must be HEVC-coded, directly
    or as a grid of HEVC tiles, otherwise the decoder declines the file (AVIF, for example).
+   Other top-level HEVC pictures follow as frames 1, 2, ... (`HeifFile` holds the
+   libheif context; each frame has a `HeifPicture`).
 3. **Size and format.** `GetSize` reports the displayed size, after rotation and
-   cropping. `GetPixelFormat` reports `GUID_WICPixelFormat32bppBGR` for 8-bit pictures;
-   `32bppBGRA` with alpha and 64-bit RGBA formats for 10-bit pictures follow in phase 5.
+   cropping. `GetPixelFormat` reports `32bppBGR` for 8-bit pictures, `32bppBGRA` (or
+   `32bppPBGRA` when premultiplied) with alpha, and `64bppRGB`, `64bppRGBA` or
+   `64bppPRGBA` for pictures with more than 8 bits or HDR transfer functions, so that
+   gradients do not band. Scaled copies can also be requested as `32bppBGR`.
 4. **Pixels.** `CopyPixels` decodes on first use and caches the result in the decoder,
    shared by its frames; later calls copy the requested rectangle. libheif decodes grid
    tiles in parallel and converts YCbCr to RGB using the picture's matrix coefficients.
@@ -78,7 +82,9 @@ thin COM layer: it translates WIC calls into `Common` calls, and exceptions into
    left as they are. Without one, nclx colour information with primaries other than
    BT.709 (Display P3, BT.2020) is converted to sRGB while decoding (`GamutConverter`:
    linearise, 3 x 3 matrix with Bradford white-point adaptation, clip, sRGB encode).
-   libheif itself does not convert primaries.
+   libheif itself does not convert primaries. PQ and HLG pictures are tone-mapped to SDR
+   in the same step (`ColourConverter`; BT.2408 reference white, BT.2390 curve), also
+   when they carry an ICC profile, which is then not reported.
 7. **Metadata.** The frame's `IWICMetadataBlockReader` exposes the EXIF data as an IFD
    block (`/ifd/...`, loaded like a TIFF IFD) and the XMP packet as an XMP block
    (`/xmp/...`), as Microsoft's HEIF decoder does. WIC builds the query reader from it,

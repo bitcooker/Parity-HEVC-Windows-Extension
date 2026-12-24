@@ -117,9 +117,12 @@ namespace parity::heif
             return v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1.0 / 2.4) - 0.055;
         }
 
-        // Decoding curve for an nclx transfer characteristic. The BT.709 family is shown like sRGB, as
-        // viewers do for still pictures, so that converted and unconverted pictures match in tone.
-        std::optional<double (*)(double)> TransferToLinear(int transfer)
+        // Signal to linear light relative to SDR white (1.0) for an nclx transfer characteristic, or
+        // nothing for one that is not supported. The BT.709 family is shown like sRGB, as viewers do
+        // for still pictures, so that converted and unconverted pictures match in tone.
+        using TransferFunction = double (*)(double signal, double peak);
+
+        std::optional<TransferFunction> TransferToLinear(int transfer)
         {
             switch (transfer)
             {
@@ -129,73 +132,186 @@ namespace parity::heif
             case 13: // sRGB
             case 14: // BT.2020 10-bit
             case 15: // BT.2020 12-bit
-                return &SrgbToLinear;
+                return [](double v, double) { return SrgbToLinear(v); };
             case 4:
-                return [](double v) { return std::pow(v, 2.2); };
+                return [](double v, double) { return std::pow(v, 2.2); };
             case 5:
-                return [](double v) { return std::pow(v, 2.8); };
+                return [](double v, double) { return std::pow(v, 2.8); };
             case 8:
-                return [](double v) { return v; };
+                return [](double v, double) { return v; };
+            case 16: // PQ
+                return [](double v, double peak) {
+                    return transfer::ToneMap(transfer::PqToNits(v), peak, ColourConverter::kReferenceWhite) /
+                           ColourConverter::kReferenceWhite;
+                };
+            case 18: // HLG, on a 1000 cd/m2 display
+                return [](double v, double) {
+                    constexpr double displayPeak = 1000.0;
+                    const double nits = displayPeak * std::pow(transfer::HlgToScene(v), 1.2);
+                    return transfer::ToneMap(nits, displayPeak, ColourConverter::kReferenceWhite) /
+                           ColourConverter::kReferenceWhite;
+                };
             default:
                 return std::nullopt;
             }
         }
     }
 
-    std::optional<GamutConverter> GamutConverter::ForNclx(int colourPrimaries, int transferCharacteristics,
-                                                          const Chromaticities& primaries)
+    namespace transfer
+    {
+        namespace
+        {
+            constexpr double kM1 = 2610.0 / 16384.0;
+            constexpr double kM2 = 2523.0 / 4096.0 * 128.0;
+            constexpr double kC1 = 3424.0 / 4096.0;
+            constexpr double kC2 = 2413.0 / 4096.0 * 32.0;
+            constexpr double kC3 = 2392.0 / 4096.0 * 32.0;
+        }
+
+        double PqToNits(double signal) noexcept
+        {
+            const double p = std::pow(std::clamp(signal, 0.0, 1.0), 1.0 / kM2);
+            return 10000.0 * std::pow(std::max(p - kC1, 0.0) / (kC2 - kC3 * p), 1.0 / kM1);
+        }
+
+        double NitsToPq(double nits) noexcept
+        {
+            const double y = std::pow(std::clamp(nits / 10000.0, 0.0, 1.0), kM1);
+            return std::pow((kC1 + kC2 * y) / (1.0 + kC3 * y), kM2);
+        }
+
+        double HlgToScene(double signal) noexcept
+        {
+            constexpr double a = 0.17883277;
+            constexpr double b = 0.28466892;
+            constexpr double c = 0.55991073;
+            const double v = std::clamp(signal, 0.0, 1.0);
+            return v <= 0.5 ? v * v / 3.0 : (std::exp((v - c) / a) + b) / 12.0;
+        }
+
+        double ToneMap(double nits, double sourcePeak, double targetPeak) noexcept
+        {
+            if (sourcePeak <= targetPeak)
+            {
+                return std::min(nits, targetPeak);
+            }
+            // BT.2390 section 5.4, without black level adjustment, in PQ signal normalised to the source.
+            const double sourcePq = NitsToPq(sourcePeak);
+            const double e1 = std::min(NitsToPq(nits) / sourcePq, 1.0);
+            const double maxLuminance = NitsToPq(targetPeak) / sourcePq;
+            const double kneeStart = 1.5 * maxLuminance - 0.5;
+            double e2 = e1;
+            if (e1 >= kneeStart)
+            {
+                const double t = (e1 - kneeStart) / (1.0 - kneeStart);
+                const double t2 = t * t;
+                const double t3 = t2 * t;
+                e2 = (2 * t3 - 3 * t2 + 1) * kneeStart + (t3 - 2 * t2 + t) * (1.0 - kneeStart) +
+                     (-2 * t3 + 3 * t2) * maxLuminance;
+            }
+            return std::min(PqToNits(e2 * sourcePq), targetPeak);
+        }
+    }
+
+    bool ColourConverter::IsNeeded(int colourPrimaries, int transferCharacteristics, const Chromaticities& primaries)
+    {
+        const bool hdr = transferCharacteristics == 16 || transferCharacteristics == 18;
+        const bool srgbGamut = colourPrimaries == 1 || colourPrimaries == 2 || IsSrgbGamut(primaries);
+        return (hdr || !srgbGamut) && TransferToLinear(transferCharacteristics).has_value() &&
+               (srgbGamut || RgbToXyz(primaries).has_value());
+    }
+
+    std::optional<ColourConverter> ColourConverter::ForNclx(int colourPrimaries, int transferCharacteristics,
+                                                            const Chromaticities& primaries, double peakLuminance)
     {
         constexpr int kBt709 = 1;
         constexpr int kUnspecified = 2;
-        if (colourPrimaries == kBt709 || colourPrimaries == kUnspecified || IsSrgbGamut(primaries))
+        const bool hdr = transferCharacteristics == 16 || transferCharacteristics == 18;
+        const bool srgbGamut = colourPrimaries == kBt709 || colourPrimaries == kUnspecified || IsSrgbGamut(primaries);
+        if (srgbGamut && !hdr)
         {
             return std::nullopt;
         }
         const auto toLinear = TransferToLinear(transferCharacteristics);
-        const auto sourceToXyz = RgbToXyz(primaries);
-        const auto srgbToXyz = RgbToXyz(kSrgb);
-        const auto xyzToSrgb = srgbToXyz ? Inverse(*srgbToXyz) : std::nullopt;
-        if (!toLinear || !sourceToXyz || !xyzToSrgb)
+        if (!toLinear)
         {
             return std::nullopt;
         }
 
-        const Matrix adaptation = BradfordAdaptation(WhiteXyz(primaries.whiteX, primaries.whiteY),
-                                                     WhiteXyz(kSrgb.whiteX, kSrgb.whiteY));
-        const Matrix matrix = Multiply(*xyzToSrgb, Multiply(adaptation, *sourceToXyz));
-
-        GamutConverter converter;
-        for (size_t i = 0; i < converter.toLinear_.size(); ++i)
+        Matrix matrix{1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (!srgbGamut)
         {
-            converter.toLinear_[i] = static_cast<float>((*toLinear)(static_cast<double>(i) / 255.0));
+            const auto sourceToXyz = RgbToXyz(primaries);
+            const auto srgbToXyz = RgbToXyz(kSrgb);
+            const auto xyzToSrgb = srgbToXyz ? Inverse(*srgbToXyz) : std::nullopt;
+            if (!sourceToXyz || !xyzToSrgb)
+            {
+                return std::nullopt;
+            }
+            const Matrix adaptation = BradfordAdaptation(WhiteXyz(primaries.whiteX, primaries.whiteY),
+                                                         WhiteXyz(kSrgb.whiteX, kSrgb.whiteY));
+            matrix = Multiply(*xyzToSrgb, Multiply(adaptation, *sourceToXyz));
         }
+
+        const double peak = peakLuminance > 0 ? peakLuminance : kDefaultPeak;
+        ColourConverter converter;
+        converter.hdr_ = hdr;
         for (size_t i = 0; i < converter.matrix_.size(); ++i)
         {
             converter.matrix_[i] = static_cast<float>(matrix[i]);
         }
-        const double last = static_cast<double>(converter.toSrgb_.size() - 1);
-        for (size_t i = 0; i < converter.toSrgb_.size(); ++i)
+        for (size_t i = 0; i < converter.toLinear8_.size(); ++i)
         {
-            converter.toSrgb_[i] = static_cast<uint8_t>(std::lround(LinearToSrgb(static_cast<double>(i) / last) * 255.0));
+            converter.toLinear8_[i] = static_cast<float>((*toLinear)(static_cast<double>(i) / 255.0, peak));
+        }
+        const double last8 = static_cast<double>(converter.toSrgb8_.size() - 1);
+        for (size_t i = 0; i < converter.toSrgb8_.size(); ++i)
+        {
+            converter.toSrgb8_[i] = static_cast<uint8_t>(std::lround(LinearToSrgb(static_cast<double>(i) / last8) * 255.0));
+        }
+        converter.toLinear16_.resize(65536);
+        converter.toSrgb16_.resize(65536);
+        for (size_t i = 0; i < 65536; ++i)
+        {
+            const double value = static_cast<double>(i) / 65535.0;
+            converter.toLinear16_[i] = static_cast<float>((*toLinear)(value, peak));
+            converter.toSrgb16_[i] = static_cast<uint16_t>(std::lround(LinearToSrgb(value) * 65535.0));
         }
         return converter;
     }
 
-    void GamutConverter::ConvertBgrx(uint8_t* bgrx, size_t pixelCount) const noexcept
+    void ColourConverter::ConvertBgrx(uint8_t* bgrx, size_t pixelCount) const noexcept
     {
-        constexpr float last = static_cast<float>(std::tuple_size_v<decltype(toSrgb_)> - 1);
+        constexpr float last = static_cast<float>(std::tuple_size_v<decltype(toSrgb8_)> - 1);
         const auto encode = [this](float linear) {
             const float clamped = std::clamp(linear, 0.0f, 1.0f);
-            return toSrgb_[static_cast<size_t>(clamped * last + 0.5f)];
+            return toSrgb8_[static_cast<size_t>(clamped * last + 0.5f)];
         };
         for (size_t i = 0; i < pixelCount; ++i, bgrx += 4)
         {
-            const float r = toLinear_[bgrx[2]];
-            const float g = toLinear_[bgrx[1]];
-            const float b = toLinear_[bgrx[0]];
+            const float r = toLinear8_[bgrx[2]];
+            const float g = toLinear8_[bgrx[1]];
+            const float b = toLinear8_[bgrx[0]];
             bgrx[2] = encode(matrix_[0] * r + matrix_[1] * g + matrix_[2] * b);
             bgrx[1] = encode(matrix_[3] * r + matrix_[4] * g + matrix_[5] * b);
             bgrx[0] = encode(matrix_[6] * r + matrix_[7] * g + matrix_[8] * b);
+        }
+    }
+
+    void ColourConverter::ConvertRgbx16(uint16_t* rgbx, size_t pixelCount) const noexcept
+    {
+        const auto encode = [this](float linear) {
+            const float clamped = std::clamp(linear, 0.0f, 1.0f);
+            return toSrgb16_[static_cast<size_t>(clamped * 65535.0f + 0.5f)];
+        };
+        for (size_t i = 0; i < pixelCount; ++i, rgbx += 4)
+        {
+            const float r = toLinear16_[rgbx[0]];
+            const float g = toLinear16_[rgbx[1]];
+            const float b = toLinear16_[rgbx[2]];
+            rgbx[0] = encode(matrix_[0] * r + matrix_[1] * g + matrix_[2] * b);
+            rgbx[1] = encode(matrix_[3] * r + matrix_[4] * g + matrix_[5] * b);
+            rgbx[2] = encode(matrix_[6] * r + matrix_[7] * g + matrix_[8] * b);
         }
     }
 }

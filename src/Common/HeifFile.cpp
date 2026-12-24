@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
@@ -9,6 +10,7 @@
 #include <libheif/heif.h>
 #include <libheif/heif_items.h>
 #include <libheif/heif_metadata.h>
+#include <libheif/heif_aux_images.h>
 
 #include "HeifError.h"
 #include "Metadata.h"
@@ -109,16 +111,36 @@ namespace parity::heif
         }
     }
 
+    namespace
+    {
+        // How a picture with these properties is delivered.
+        PixelLayout LayoutFor(const heif_image_handle* handle, bool hdr)
+        {
+            const bool alpha = heif_image_handle_has_alpha_channel(handle) != 0;
+            const bool premultiplied = alpha && heif_image_handle_is_premultiplied_alpha(handle) != 0;
+            const bool wide = hdr || heif_image_handle_get_luma_bits_per_pixel(handle) > 8;
+            if (wide)
+            {
+                return alpha ? (premultiplied ? PixelLayout::Prgba16 : PixelLayout::Rgba16) : PixelLayout::Rgbx16;
+            }
+            return alpha ? (premultiplied ? PixelLayout::Pbgra8 : PixelLayout::Bgra8) : PixelLayout::Bgrx8;
+        }
+
+        // Scales a 'bits'-bit sample to 16 bits, so that the maximum maps to 65535.
+        uint16_t ScaleTo16(uint32_t value, int bits)
+        {
+            if (bits >= 16)
+            {
+                return static_cast<uint16_t>(value);
+            }
+            const uint32_t maximum = (1u << bits) - 1;
+            return static_cast<uint16_t>((std::min(value, maximum) * 65535u + maximum / 2) / maximum);
+        }
+    }
+
     HeifFile::~HeifFile()
     {
-        if (thumbnail_ != nullptr)
-        {
-            heif_image_handle_release(thumbnail_);
-        }
-        if (primary_ != nullptr)
-        {
-            heif_image_handle_release(primary_);
-        }
+        pictures_.clear();
         if (context_ != nullptr)
         {
             heif_context_free(context_);
@@ -137,6 +159,7 @@ namespace parity::heif
     std::shared_ptr<HeifFile> HeifFile::Open(IStream* stream, const Limits& limits)
     {
         std::shared_ptr<HeifFile> file(new HeifFile());
+        file->limits_ = limits;
         file->reader_ = std::make_unique<StreamReader>(stream);
 
         std::array<uint8_t, 512> prefix{};
@@ -165,29 +188,65 @@ namespace parity::heif
 
         heif_item_id primaryId = 0;
         file->Check(heif_context_get_primary_image_ID(file->context_, &primaryId));
-        if (!HevcCheck(file->context_).IsHevc(primaryId, 0))
+        HevcCheck hevc(file->context_);
+        if (!hevc.IsHevc(primaryId, 0))
         {
             throw Error(ErrorKind::NotHevcHeif, "the primary picture is not HEVC-coded");
         }
-        file->Check(heif_context_get_primary_image_handle(file->context_, &file->primary_));
-        file->primaryIsGrid_ = heif_item_get_item_type(file->context_, primaryId) == heif_item_type_grid;
 
-        const int width = heif_image_handle_get_width(file->primary_);
-        const int height = heif_image_handle_get_height(file->primary_);
-        if (width <= 0 || height <= 0)
+        // The primary picture first, then the other top-level HEVC pictures in file order.
+        std::vector<heif_item_id> ids{primaryId};
+        const int count = heif_context_get_number_of_top_level_images(file->context_);
+        if (count > 1)
         {
-            throw Error(ErrorKind::InvalidData, "invalid picture size");
+            std::vector<heif_item_id> topLevel(static_cast<size_t>(count));
+            const int listed = heif_context_get_list_of_top_level_image_IDs(file->context_, topLevel.data(), count);
+            for (int index = 0; index < listed && ids.size() < limits.maxPictures; ++index)
+            {
+                const heif_item_id id = topLevel[static_cast<size_t>(index)];
+                if (id != primaryId && hevc.IsHevc(id, 0))
+                {
+                    ids.push_back(id);
+                }
+            }
         }
-        if (static_cast<uint64_t>(width) * static_cast<uint64_t>(height) > limits.maxPixels)
-        {
-            throw Error(ErrorKind::LimitExceeded, "picture too large");
-        }
-        file->width_ = static_cast<uint32_t>(width);
-        file->height_ = static_cast<uint32_t>(height);
 
-        file->ReadColourInformation();
-        file->ReadMetadata(limits.maxMetadataBytes);
-        file->FindThumbnail();
+        for (const heif_item_id id : ids)
+        {
+            const bool primary = id == primaryId;
+            heif_image_handle* handle = nullptr;
+            const heif_error error = heif_context_get_image_handle(file->context_, id, &handle);
+            if (error.code != heif_error_Ok)
+            {
+                if (primary)
+                {
+                    file->Check(error);
+                }
+                continue;
+            }
+            std::unique_ptr<heif_image_handle, decltype(&heif_image_handle_release)> owned(
+                handle, &heif_image_handle_release);
+            const int width = heif_image_handle_get_width(handle);
+            const int height = heif_image_handle_get_height(handle);
+            const bool validSize = width > 0 && height > 0;
+            const bool tooLarge = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) > limits.maxPixels;
+            if (primary && !validSize)
+            {
+                throw Error(ErrorKind::InvalidData, "invalid picture size");
+            }
+            if (primary && tooLarge)
+            {
+                throw Error(ErrorKind::LimitExceeded, "picture too large");
+            }
+            if (!validSize || tooLarge)
+            {
+                continue;
+            }
+            const bool isGrid = heif_item_get_item_type(file->context_, id) == heif_item_type_grid;
+            auto picture = std::make_unique<HeifPicture>(*file, handle, isGrid);
+            (void)owned.release(); // the HeifPicture owns the handle now
+            file->pictures_.push_back(std::move(picture));
+        }
         return file;
     }
 
@@ -203,47 +262,110 @@ namespace parity::heif
         }
     }
 
-    void HeifFile::ReadColourInformation()
+    std::shared_ptr<HeifPicture> HeifFile::PictureAt(size_t index)
     {
-        const size_t iccSize = heif_image_handle_get_raw_color_profile_size(primary_);
+        if (index >= pictures_.size())
+        {
+            throw Error(ErrorKind::Failed, "no such picture");
+        }
+        return std::shared_ptr<HeifPicture>(shared_from_this(), pictures_[index].get());
+    }
+
+    HeifPicture::HeifPicture(HeifFile& file, heif_image_handle* handle, bool isGrid)
+        : file_(file), handle_(handle), isGrid_(isGrid)
+    {
+        width_ = static_cast<uint32_t>(heif_image_handle_get_width(handle));
+        height_ = static_cast<uint32_t>(heif_image_handle_get_height(handle));
+        ReadColourInformation();
+        layout_ = LayoutFor(handle_, hdr_);
+        ReadMetadata(file.limits_.maxMetadataBytes);
+        FindThumbnail();
+        if (thumbnail_ != nullptr)
+        {
+            thumbnailLayout_ = LayoutFor(thumbnail_, hdr_);
+            const auto premultiplied = [](PixelLayout layout) {
+                return layout == PixelLayout::Pbgra8 || layout == PixelLayout::Prgba16;
+            };
+            // ConvertLayout cannot change premultiplication, so such a thumbnail is not used.
+            if (HasAlpha(thumbnailLayout_) && HasAlpha(layout_) &&
+                premultiplied(thumbnailLayout_) != premultiplied(layout_))
+            {
+                heif_image_handle_release(thumbnail_);
+                thumbnail_ = nullptr;
+                thumbnailWidth_ = 0;
+                thumbnailHeight_ = 0;
+            }
+        }
+    }
+
+    HeifPicture::~HeifPicture()
+    {
+        if (thumbnail_ != nullptr)
+        {
+            heif_image_handle_release(thumbnail_);
+        }
+        heif_image_handle_release(handle_);
+    }
+
+    void HeifPicture::ReadColourInformation()
+    {
+        const size_t iccSize = heif_image_handle_get_raw_color_profile_size(handle_);
         if (iccSize > 0)
         {
             std::vector<uint8_t> profile(iccSize);
-            if (heif_image_handle_get_raw_color_profile(primary_, profile.data()).code == heif_error_Ok)
+            if (heif_image_handle_get_raw_color_profile(handle_, profile.data()).code == heif_error_Ok)
             {
                 iccProfile_ = std::move(profile);
-                return;
             }
         }
 
         heif_color_profile_nclx* nclx = nullptr;
-        if (heif_image_handle_get_nclx_color_profile(primary_, &nclx).code == heif_error_Ok && nclx != nullptr)
+        if (heif_image_handle_get_nclx_color_profile(handle_, &nclx).code == heif_error_Ok && nclx != nullptr)
         {
-            const Chromaticities primaries{
+            const Chromaticities chromaticities{
                 nclx->color_primary_red_x,   nclx->color_primary_red_y,  nclx->color_primary_green_x,
                 nclx->color_primary_green_y, nclx->color_primary_blue_x, nclx->color_primary_blue_y,
                 nclx->color_primary_white_x, nclx->color_primary_white_y,
             };
-            gamutConverter_ = GamutConverter::ForNclx(nclx->color_primaries, nclx->transfer_characteristics, primaries);
+            const int primaries = nclx->color_primaries;
+            const int transfer = nclx->transfer_characteristics;
+            const bool hdr = transfer == 16 || transfer == 18;
+            // An ICC profile describes the pixels better than nclx, except for HDR, which is tone-mapped.
+            if ((hdr || iccProfile_.empty()) && ColourConverter::IsNeeded(primaries, transfer, chromaticities))
+            {
+                double peak = ColourConverter::kDefaultPeak;
+                heif_content_light_level lightLevel{};
+                if (heif_image_handle_get_content_light_level(handle_, &lightLevel) &&
+                    lightLevel.max_content_light_level > 0)
+                {
+                    peak = std::max<double>(lightLevel.max_content_light_level, ColourConverter::kReferenceWhite);
+                }
+                nclx_ = NclxInfo{primaries, transfer, chromaticities, peak};
+                hdr_ = hdr;
+                if (hdr)
+                {
+                    iccProfile_.clear();
+                }
+            }
         }
         heif_nclx_color_profile_free(nclx);
     }
 
-    void HeifFile::ReadMetadata(size_t maxBytes)
+    void HeifPicture::ReadMetadata(size_t maxBytes)
     {
-        const int count = heif_image_handle_get_number_of_metadata_blocks(primary_, nullptr);
+        const int count = heif_image_handle_get_number_of_metadata_blocks(handle_, nullptr);
         if (count <= 0)
         {
             return;
         }
         std::vector<heif_item_id> ids(static_cast<size_t>(std::min(count, 64)));
-        const int listed = heif_image_handle_get_list_of_metadata_block_IDs(primary_, nullptr, ids.data(),
+        const int listed = heif_image_handle_get_list_of_metadata_block_IDs(handle_, nullptr, ids.data(),
                                                                            static_cast<int>(ids.size()));
         for (int index = 0; index < listed; ++index)
         {
             const heif_item_id id = ids[static_cast<size_t>(index)];
-            const std::string_view type = heif_image_handle_get_metadata_type(primary_, id);
-            const char* contentType = heif_image_handle_get_metadata_content_type(primary_, id);
+            const std::string_view type = heif_image_handle_get_metadata_type(handle_, id);
+            const char* contentType = heif_image_handle_get_metadata_content_type(handle_, id);
             const bool isExif = type == "Exif";
             const bool isXmp = type == "mime" && contentType != nullptr &&
                                std::string_view(contentType) == "application/rdf+xml";
@@ -251,13 +373,13 @@ namespace parity::heif
             {
                 continue;
             }
-            const size_t size = heif_image_handle_get_metadata_size(primary_, id);
+            const size_t size = heif_image_handle_get_metadata_size(handle_, id);
             if (size == 0 || size > maxBytes)
             {
                 continue;
             }
             std::vector<uint8_t> data(size);
-            if (heif_image_handle_get_metadata(primary_, id, data.data()).code != heif_error_Ok)
+            if (heif_image_handle_get_metadata(handle_, id, data.data()).code != heif_error_Ok)
             {
                 continue;
             }
@@ -276,14 +398,14 @@ namespace parity::heif
         }
     }
 
-    void HeifFile::FindThumbnail()
+    void HeifPicture::FindThumbnail()
     {
         std::array<heif_item_id, 8> ids{};
-        const int count = heif_image_handle_get_list_of_thumbnail_IDs(primary_, ids.data(), static_cast<int>(ids.size()));
+        const int count = heif_image_handle_get_list_of_thumbnail_IDs(handle_, ids.data(), static_cast<int>(ids.size()));
         for (int index = 0; index < count; ++index)
         {
             heif_image_handle* handle = nullptr;
-            if (heif_image_handle_get_thumbnail(primary_, ids[static_cast<size_t>(index)], &handle).code != heif_error_Ok)
+            if (heif_image_handle_get_thumbnail(handle_, ids[static_cast<size_t>(index)], &handle).code != heif_error_Ok)
             {
                 continue;
             }
@@ -307,34 +429,63 @@ namespace parity::heif
         }
     }
 
-    std::shared_ptr<const Picture> HeifFile::Decode()
+    const ColourConverter* HeifPicture::Converter()
     {
-        const std::lock_guard lock(mutex_);
+        if (!converter_)
+        {
+            converter_ = nclx_ ? ColourConverter::ForNclx(nclx_->primaries, nclx_->transfer, nclx_->chromaticities,
+                                                          nclx_->peak)
+                               : std::nullopt;
+        }
+        return converter_->has_value() ? &**converter_ : nullptr;
+    }
+
+    std::shared_ptr<const Picture> HeifPicture::Decode()
+    {
+        const std::lock_guard lock(file_.mutex_);
         if (!picture_)
         {
+            // Only one full decode per file stays cached, so a file with many frames cannot pile up memory.
+            if (file_.decoded_ != nullptr && file_.decoded_ != this)
+            {
+                file_.decoded_->picture_.reset();
+            }
+            file_.decoded_ = this;
             // A grid's tiles are decoded in parallel by libheif. A single coded picture (older Samsung
             // phones store 37 megapixels as one) is only parallel inside libde265, about 3.5 times faster.
-            picture_ = DecodeHandle(primary_, width_, height_, primaryIsGrid_ ? 1 : DecodingThreads());
+            picture_ = std::make_shared<const Picture>(
+                DecodeHandle(handle_, width_, height_, layout_, isGrid_ ? 1 : DecodingThreads()));
         }
         return picture_;
     }
 
-    std::shared_ptr<const Picture> HeifFile::DecodeThumbnail()
+    std::shared_ptr<const Picture> HeifPicture::DecodeThumbnail()
     {
-        const std::lock_guard lock(mutex_);
+        const std::lock_guard lock(file_.mutex_);
         if (thumbnail_ == nullptr)
         {
             throw Error(ErrorKind::Unsupported, "no thumbnail");
         }
         if (!thumbnailPicture_)
         {
-            thumbnailPicture_ = DecodeHandle(thumbnail_, thumbnailWidth_, thumbnailHeight_, 1);
+            Picture thumbnail = DecodeHandle(thumbnail_, thumbnailWidth_, thumbnailHeight_, thumbnailLayout_, 1);
+            if (thumbnail.layout != layout_)
+            {
+                thumbnail = ConvertLayout(thumbnail, layout_);
+            }
+            thumbnailPicture_ = std::make_shared<const Picture>(std::move(thumbnail));
         }
         return thumbnailPicture_;
     }
 
-    std::shared_ptr<const Picture> HeifFile::DecodeHandle(heif_image_handle* handle, uint32_t width, uint32_t height,
-                                                          int codecThreads)
+    bool HeifPicture::IsDecoded()
+    {
+        const std::lock_guard lock(file_.mutex_);
+        return picture_ != nullptr;
+    }
+
+    Picture HeifPicture::DecodeHandle(heif_image_handle* handle, uint32_t width, uint32_t height, PixelLayout layout,
+                                      int codecThreads)
     {
         const std::unique_ptr<heif_decoding_options, decltype(&heif_decoding_options_free)> options(
             heif_decoding_options_alloc(), &heif_decoding_options_free);
@@ -342,81 +493,117 @@ namespace parity::heif
         {
             throw Error(ErrorKind::OutOfMemory, "heif_decoding_options_alloc failed");
         }
-        options->convert_hdr_to_8bit = 1;
+        const bool wide = IsWide(layout);
+        const bool alpha = HasAlpha(layout);
+        options->convert_hdr_to_8bit = wide ? 0 : 1;
         options->num_codec_threads = codecThreads;
+        const heif_chroma chroma = wide ? (alpha ? heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RRGGBB_LE)
+                                        : (alpha ? heif_chroma_interleaved_RGBA : heif_chroma_interleaved_RGB);
 
         heif_image* decoded = nullptr;
-        Check(heif_decode_image(handle, &decoded, heif_colorspace_RGB, heif_chroma_interleaved_RGB, options.get()));
+        file_.Check(heif_decode_image(handle, &decoded, heif_colorspace_RGB, chroma, options.get()));
         const std::unique_ptr<heif_image, decltype(&heif_image_release)> image(decoded, &heif_image_release);
 
         size_t sourceStride = 0;
         const uint8_t* source = heif_image_get_plane_readonly2(image.get(), heif_channel_interleaved, &sourceStride);
         const int decodedWidth = heif_image_get_width(image.get(), heif_channel_interleaved);
         const int decodedHeight = heif_image_get_height(image.get(), heif_channel_interleaved);
-        if (source == nullptr || decodedWidth <= 0 || decodedHeight <= 0 || sourceStride < size_t(decodedWidth) * 3)
+        const int bits = heif_image_get_bits_per_pixel_range(image.get(), heif_channel_interleaved);
+        const size_t channels = alpha ? 4 : 3;
+        const size_t sourcePixelBytes = channels * (wide ? 2 : 1);
+        if (source == nullptr || decodedWidth <= 0 || decodedHeight <= 0 || bits < 1 || bits > 16 ||
+            sourceStride < size_t(decodedWidth) * sourcePixelBytes)
         {
             throw Error(ErrorKind::InvalidData, "decoding produced no pixels");
         }
 
         // The size reported before decoding is what WIC callers allocate for. If the decoded picture
-        // differs (malformed files), copy the overlap and leave the rest black.
-        auto picture = std::make_shared<Picture>();
-        picture->width = width;
-        picture->height = height;
-        picture->stride = size_t(width) * 4;
-        picture->pixels.resize(picture->stride * height);
-
+        // differs (malformed files), copy the overlap and leave the rest opaque black.
+        Picture picture = Picture::Allocate(width, height, layout);
         const uint32_t copyWidth = std::min(width, static_cast<uint32_t>(decodedWidth));
         const uint32_t copyHeight = std::min(height, static_cast<uint32_t>(decodedHeight));
-        ForEachRowBand(height, picture->pixels.size(), [&](uint32_t firstRow, uint32_t lastRow) {
+        const ColourConverter* converter = Converter();
+        ForEachRowBand(height, picture.pixels.size(), [&](uint32_t firstRow, uint32_t lastRow) {
             for (uint32_t y = firstRow; y < lastRow; ++y)
             {
-                uint8_t* target = picture->pixels.data() + y * picture->stride;
+                uint8_t* target = picture.pixels.data() + y * picture.stride;
                 const uint32_t rowWidth = y < copyHeight ? copyWidth : 0;
-                if (rowWidth > 0)
+                const uint8_t* row = rowWidth > 0 ? source + y * sourceStride : nullptr;
+                if (wide)
                 {
-                    const uint8_t* row = source + y * sourceStride;
-                    for (uint32_t x = 0; x < rowWidth; ++x)
+                    auto* out = reinterpret_cast<uint16_t*>(target);
+                    for (uint32_t x = 0; x < width; ++x)
                     {
-                        target[x * 4 + 0] = row[x * 3 + 2];
-                        target[x * 4 + 1] = row[x * 3 + 1];
-                        target[x * 4 + 2] = row[x * 3 + 0];
-                        target[x * 4 + 3] = 0xFF;
+                        uint16_t* pixel = out + size_t{x} * 4;
+                        if (x < rowWidth)
+                        {
+                            for (size_t c = 0; c < channels; ++c)
+                            {
+                                uint16_t sample = 0;
+                                std::memcpy(&sample, row + (size_t{x} * channels + c) * 2, 2);
+                                pixel[c] = ScaleTo16(sample, bits);
+                            }
+                            if (!alpha)
+                            {
+                                pixel[3] = 0xFFFF;
+                            }
+                        }
+                        else
+                        {
+                            pixel[3] = 0xFFFF;
+                        }
+                    }
+                    if (converter != nullptr)
+                    {
+                        converter->ConvertRgbx16(out, width);
                     }
                 }
-                for (uint32_t x = rowWidth; x < width; ++x)
+                else
                 {
-                    target[x * 4 + 3] = 0xFF;
-                }
-                if (gamutConverter_)
-                {
-                    gamutConverter_->ConvertBgrx(target, width);
+                    for (uint32_t x = 0; x < width; ++x)
+                    {
+                        uint8_t* pixel = target + size_t{x} * 4;
+                        if (x < rowWidth)
+                        {
+                            const uint8_t* in = row + size_t{x} * channels;
+                            pixel[0] = in[2];
+                            pixel[1] = in[1];
+                            pixel[2] = in[0];
+                            pixel[3] = alpha ? in[3] : 0xFF;
+                        }
+                        else
+                        {
+                            pixel[3] = 0xFF;
+                        }
+                    }
+                    if (converter != nullptr)
+                    {
+                        converter->ConvertBgrx(target, width);
+                    }
                 }
             }
         });
         return picture;
     }
 
-    bool HeifFile::IsDecoded()
+    std::optional<Picture> HeifPicture::DecodeDownscaled(uint32_t width, uint32_t height)
     {
-        const std::lock_guard lock(mutex_);
-        return picture_ != nullptr;
-    }
-
-    std::optional<Picture> HeifFile::DecodeDownscaled(uint32_t width, uint32_t height)
-    {
-        const std::lock_guard lock(mutex_);
+        if (layout_ != PixelLayout::Bgrx8 || hdr_)
+        {
+            return std::nullopt;
+        }
+        const std::lock_guard lock(file_.mutex_);
         const std::unique_ptr<heif_decoding_options, decltype(&heif_decoding_options_free)> options(
             heif_decoding_options_alloc(), &heif_decoding_options_free);
         if (!options)
         {
             throw Error(ErrorKind::OutOfMemory, "heif_decoding_options_alloc failed");
         }
-        options->num_codec_threads = primaryIsGrid_ ? 1 : DecodingThreads();
+        options->num_codec_threads = isGrid_ ? 1 : DecodingThreads();
 
         // The coded colour space, with transformations applied.
         heif_image* decoded = nullptr;
-        Check(heif_decode_image(primary_, &decoded, heif_colorspace_undefined, heif_chroma_undefined, options.get()));
+        file_.Check(heif_decode_image(handle_, &decoded, heif_colorspace_undefined, heif_chroma_undefined, options.get()));
         const std::unique_ptr<heif_image, decltype(&heif_image_release)> image(decoded, &heif_image_release);
 
         const heif_chroma chroma = heif_image_get_chroma_format(image.get());
@@ -512,11 +699,7 @@ namespace parity::heif
             return static_cast<uint8_t>(std::clamp(value + 0.5f, 0.0f, 255.0f));
         };
 
-        Picture picture;
-        picture.width = width;
-        picture.height = height;
-        picture.stride = size_t{width} * 4;
-        picture.pixels.resize(picture.stride * height);
+        Picture picture = Picture::Allocate(width, height, PixelLayout::Bgrx8);
         for (size_t i = 0; i < size_t{width} * height; ++i)
         {
             const float y = (planes[0][i] - yOffset) * yScale;
@@ -528,9 +711,9 @@ namespace parity::heif
             out[2] = clip(y + rCr * cr);
             out[3] = 0xFF;
         }
-        if (gamutConverter_)
+        if (const ColourConverter* converter = Converter())
         {
-            gamutConverter_->ConvertBgrx(picture.pixels.data(), size_t{width} * height);
+            converter->ConvertBgrx(picture.pixels.data(), size_t{width} * height);
         }
         return picture;
     }

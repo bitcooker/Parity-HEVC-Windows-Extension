@@ -12,3 +12,12 @@ four quadrants: red top left, green top right, blue bottom left, light grey bott
 | `icc.heic` | 96 x 64 with the embedded profile `test-p3.icc` |
 | `test-p3.icc` | Small ICC v2 profile (Display P3 primaries, gamma 2.2) written by the script |
 | `not-hevc.avif` | An AVIF file, which the decoder must decline |
+| `10bit.heic` | 96 x 64, 10-bit 4:2:0, BT.709 primaries, sRGB curve |
+| `gradient-10bit.heic` | 1024 x 16 grey ramp, 10-bit 4:4:4: more than 256 levels must survive |
+| `pq.heic` | 96 x 64, 10-bit, BT.2020 and PQ: grey at 100, 203 and 1000 cd/m2, and sRGB's red at 100 cd/m2 |
+| `hlg.heic` | The same layout in HLG: grey at signal 0.5, 0.75 (reference white) and 1.0, and red |
+| `alpha.heic` | 96 x 64 with an alpha picture: opaque, half and fully transparent quadrants |
+| `multi.heic` | Two top-level pictures: the quadrants (primary) and a 48 x 32 blue one |
+
+The last six are encoded losslessly by FFmpeg's x265 and wrapped into HEIF by
+[HeifMux](../Tools/HeifMux/HeifMux.cpp), because Parity only converts 8-bit JPEG.

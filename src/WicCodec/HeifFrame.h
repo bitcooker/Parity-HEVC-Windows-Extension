@@ -14,11 +14,17 @@
 
 namespace parity::wic
 {
-    // Returns the embedded HEIF thumbnail as a bitmap, or WINCODEC_ERR_CODECNOTHUMBNAIL.
-    HRESULT CreateThumbnailBitmap(heif::HeifFile& file, IWICBitmapSource** thumbnail) noexcept;
+    // The WIC pixel format of a layout.
+    [[nodiscard]] WICPixelFormatGUID WicPixelFormat(heif::PixelLayout layout) noexcept;
 
-    // The primary picture of a HEIF file as a WIC frame. Free-threaded: the decoded pixels are cached
-    // by the shared HeifFile, and the metadata readers and the last scaled picture are guarded here.
+    // Returns the embedded HEIF thumbnail as a bitmap, or WINCODEC_ERR_CODECNOTHUMBNAIL.
+    HRESULT CreateThumbnailBitmap(heif::HeifPicture& picture, IWICBitmapSource** thumbnail) noexcept;
+
+    // One picture of a HEIF file as a WIC frame. Free-threaded: the decoded pixels are cached by the
+    // shared HeifPicture, and the metadata readers and the last scaled picture are guarded here.
+    //
+    // Pixel formats: 32bppBGR for 8-bit pictures, 32bppBGRA or 32bppPBGRA with alpha, and 64bppRGB,
+    // 64bppRGBA or 64bppPRGBA for pictures with more than 8 bits or HDR (tone-mapped to SDR).
     //
     // IWICMetadataBlockReader exposes the EXIF data as an IFD block and the XMP packet as an XMP block,
     // the layout Microsoft's HEIF decoder uses, so WIC's photo metadata policies (System.Photo.*) find
@@ -32,7 +38,7 @@ namespace parity::wic
                                               Microsoft::WRL::FtmBase>
     {
     public:
-        explicit HeifFrame(std::shared_ptr<heif::HeifFile> file) noexcept;
+        explicit HeifFrame(std::shared_ptr<heif::HeifPicture> picture) noexcept;
 
         // IWICBitmapSource
         IFACEMETHODIMP GetSize(UINT* width, UINT* height) override;
@@ -64,9 +70,11 @@ namespace parity::wic
         using Readers = std::vector<wil::com_ptr<IWICMetadataReader>>;
 
         const Readers& MetadataReaders();
+        // The layout for a pixel format CopyPixels with scaling can deliver, or nothing.
+        std::optional<heif::PixelLayout> OfferedLayout(const WICPixelFormatGUID& format) const noexcept;
         std::shared_ptr<const heif::Picture> ScaledPicture(UINT width, UINT height);
 
-        std::shared_ptr<heif::HeifFile> file_;
+        std::shared_ptr<heif::HeifPicture> picture_;
 
         std::mutex metadataMutex_;
         std::optional<Readers> readers_;

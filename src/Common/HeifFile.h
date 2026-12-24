@@ -11,6 +11,7 @@
 
 #include "ColorConversion.h"
 #include "HeifLibrary.h"
+#include "Picture.h"
 
 struct heif_context;
 struct heif_error;
@@ -18,6 +19,7 @@ struct heif_image_handle;
 
 namespace parity::heif
 {
+    class HeifPicture;
     class StreamReader;
 
     // Limits that protect the host process from hostile or oversized files.
@@ -29,20 +31,14 @@ namespace parity::heif
         uint64_t maxTotalMemory = 4ull << 30;
         // Larger EXIF or XMP blocks are ignored.
         size_t maxMetadataBytes = 16u << 20;
+        // Top-level pictures beyond this number are not offered as frames.
+        size_t maxPictures = 64;
     };
 
-    // A decoded picture in display orientation: 4 bytes per pixel in B, G, R, X order (X = 0xFF).
-    struct Picture
-    {
-        uint32_t width = 0;
-        uint32_t height = 0;
-        size_t stride = 0;
-        std::vector<uint8_t> pixels;
-    };
-
-    // A HEIF file whose primary picture is HEVC-coded, read from an IStream through libheif.
-    // Thread-safe: all access to libheif and the stream is serialised.
-    class HeifFile final
+    // A HEIF file whose primary picture is HEVC-coded, read from an IStream through libheif. Its
+    // pictures are the primary picture followed by the other top-level HEVC pictures. Thread-safe: all
+    // access to libheif and the stream is serialised.
+    class HeifFile final : public std::enable_shared_from_this<HeifFile>
     {
     public:
         ~HeifFile();
@@ -57,6 +53,46 @@ namespace parity::heif
         // moves the stream position.
         [[nodiscard]] static bool IsHevcHeif(IStream* stream) noexcept;
 
+        [[nodiscard]] size_t PictureCount() const noexcept
+        {
+            return pictures_.size();
+        }
+
+        // The picture at 'index' (0 is the primary picture); it keeps the file alive.
+        [[nodiscard]] std::shared_ptr<HeifPicture> PictureAt(size_t index);
+
+        [[nodiscard]] std::shared_ptr<HeifPicture> Primary()
+        {
+            return PictureAt(0);
+        }
+
+    private:
+        friend class HeifPicture;
+
+        HeifFile() = default;
+
+        // Throws for a failed libheif call; reports stream failures as ReadFailed rather than bad data.
+        void Check(const heif_error& error) const;
+
+        LibraryScope library_;
+        std::unique_ptr<StreamReader> reader_;
+        heif_context* context_ = nullptr;
+        Limits limits_;
+        std::mutex mutex_;
+        std::vector<std::unique_ptr<HeifPicture>> pictures_;
+        HeifPicture* decoded_ = nullptr; // the picture whose full decode is cached, guarded by mutex_
+    };
+
+    // One top-level picture of a HeifFile: its properties, metadata and decoded pixels (cached).
+    class HeifPicture final
+    {
+    public:
+        HeifPicture(HeifFile& file, heif_image_handle* handle, bool isGrid);
+        ~HeifPicture();
+
+        HeifPicture(const HeifPicture&) = delete;
+        HeifPicture& operator=(const HeifPicture&) = delete;
+
         // Displayed size: after rotation, mirroring and cropping.
         [[nodiscard]] uint32_t Width() const noexcept
         {
@@ -68,26 +104,38 @@ namespace parity::heif
             return height_;
         }
 
-        // The embedded ICC profile, or empty.
+        // How Decode delivers pixels: 8-bit for SDR pictures, 16-bit for pictures with more than 8 bits
+        // or HDR transfer functions; with alpha when the picture has an alpha plane.
+        [[nodiscard]] PixelLayout Layout() const noexcept
+        {
+            return layout_;
+        }
+
+        // The embedded ICC profile, or empty. Empty also for HDR pictures, which are tone-mapped to sRGB.
         [[nodiscard]] std::span<const uint8_t> IccProfile() const noexcept
         {
             return iccProfile_;
         }
 
-        // True when nclx colour information is converted to sRGB while decoding.
-        [[nodiscard]] bool ConvertsToSrgb() const noexcept
+        // True when nclx colour information is converted to sRGB (gamut or tone mapping) while decoding.
+        [[nodiscard]] bool ConvertsColours() const noexcept
         {
-            return gamutConverter_.has_value();
+            return nclx_.has_value();
+        }
+
+        [[nodiscard]] bool IsHdr() const noexcept
+        {
+            return hdr_;
         }
 
         // The EXIF data as a TIFF structure, with the orientation set to 1 because the decoded pixels
-        // are upright already. Empty when the file has none.
+        // are upright already. Empty when the picture has none.
         [[nodiscard]] std::span<const uint8_t> Exif() const noexcept
         {
             return exif_;
         }
 
-        // The XMP packet, with tiff:Orientation set to 1. Empty when the file has none.
+        // The XMP packet, with tiff:Orientation set to 1. Empty when the picture has none.
         [[nodiscard]] std::span<const uint8_t> Xmp() const noexcept
         {
             return xmp_;
@@ -104,49 +152,56 @@ namespace parity::heif
             return thumbnailHeight_;
         }
 
-        // Decodes the primary picture on first use and returns the cached result. Throws Error.
+        // Decodes the picture on first use and returns the cached result, in Layout(). Throws Error.
         [[nodiscard]] std::shared_ptr<const Picture> Decode();
 
-        // Decodes the embedded thumbnail on first use and returns the cached result. Throws Error,
-        // also when there is no thumbnail.
+        // Decodes the embedded thumbnail on first use and returns the cached result, in Layout(). Throws
+        // Error, also when there is no thumbnail.
         [[nodiscard]] std::shared_ptr<const Picture> DecodeThumbnail();
 
         // True when Decode has run, so a scaled copy can be made from its result.
         [[nodiscard]] bool IsDecoded();
 
-        // Decodes the primary picture straight to width x height: the YCbCr planes are shrunk before
-        // the conversion to RGB, which saves most of the conversion's time for thumbnails. Returns
-        // nothing for pictures this does not handle (not 8-bit YCbCr, uncommon matrices); use Decode
-        // and Downscale then. Not cached. Throws Error.
+        // Decodes the picture straight to width x height: the YCbCr planes are shrunk before the
+        // conversion to RGB, which saves most of the conversion's time for thumbnails. Returns nothing
+        // for pictures this does not handle (other than 8-bit SDR YCbCr without alpha, uncommon
+        // matrices); use Decode and Downscale then. Not cached. Throws Error.
         [[nodiscard]] std::optional<Picture> DecodeDownscaled(uint32_t width, uint32_t height);
 
     private:
-        HeifFile() = default;
+        struct NclxInfo
+        {
+            int primaries;
+            int transfer;
+            Chromaticities chromaticities;
+            double peak;
+        };
 
         void ReadColourInformation();
         void ReadMetadata(size_t maxBytes);
         void FindThumbnail();
-        std::shared_ptr<const Picture> DecodeHandle(heif_image_handle* handle, uint32_t width, uint32_t height,
-                                                    int codecThreads);
-        // Throws for a failed libheif call; reports stream failures as ReadFailed rather than bad data.
-        void Check(const heif_error& error) const;
+        const ColourConverter* Converter();
+        Picture DecodeHandle(heif_image_handle* handle, uint32_t width, uint32_t height, PixelLayout layout,
+                             int codecThreads);
 
-        LibraryScope library_;
-        std::unique_ptr<StreamReader> reader_;
-        heif_context* context_ = nullptr;
-        heif_image_handle* primary_ = nullptr;
+        HeifFile& file_;
+        heif_image_handle* handle_;
         heif_image_handle* thumbnail_ = nullptr;
-        bool primaryIsGrid_ = false;
+        bool isGrid_;
         uint32_t width_ = 0;
         uint32_t height_ = 0;
         uint32_t thumbnailWidth_ = 0;
         uint32_t thumbnailHeight_ = 0;
+        PixelLayout layout_ = PixelLayout::Bgrx8;
+        PixelLayout thumbnailLayout_ = PixelLayout::Bgrx8;
+        bool hdr_ = false;
         std::vector<uint8_t> iccProfile_;
         std::vector<uint8_t> exif_;
         std::vector<uint8_t> xmp_;
-        std::optional<GamutConverter> gamutConverter_;
+        std::optional<NclxInfo> nclx_;
 
-        std::mutex mutex_;
+        // Guarded by the file's mutex.
+        std::optional<std::optional<ColourConverter>> converter_;
         std::shared_ptr<const Picture> picture_;
         std::shared_ptr<const Picture> thumbnailPicture_;
     };

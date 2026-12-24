@@ -33,9 +33,8 @@ namespace parity::wic
         {
             // WIC ranks competing decoders by these flags. Microsoft's HEIF decoder, which cannot
             // decode without the HEVC Video Extensions, reports metadata and thumbnail support too;
-            // without them WIC prefers it over this decoder. Both are implemented in phase 3;
-            // until then GetThumbnail and GetMetadataQueryReader report that they are unavailable,
-            // and callers fall back to the full picture.
+            // without them WIC prefers it over this decoder. GetThumbnail returns the embedded HEIF
+            // thumbnail when there is one, and WINCODEC_ERR_CODECNOTHUMBNAIL otherwise.
             *capability = WICBitmapDecoderCapabilityCanDecodeAllImages | WICBitmapDecoderCapabilityCanDecodeSomeImages |
                           WICBitmapDecoderCapabilityCanEnumerateMetadata | WICBitmapDecoderCapabilityCanDecodeThumbnail;
         }
@@ -105,15 +104,18 @@ namespace parity::wic
     {
         RETURN_HR_IF_NULL(E_INVALIDARG, thumbnail);
         *thumbnail = nullptr;
-        return WINCODEC_ERR_CODECNOTHUMBNAIL;
+        const auto file = File();
+        RETURN_HR_IF(WINCODEC_ERR_NOTINITIALIZED, file == nullptr);
+        return CreateThumbnailBitmap(*file->Primary(), thumbnail);
     }
 
     IFACEMETHODIMP HeifDecoder::GetFrameCount(UINT* count)
     {
         RETURN_HR_IF_NULL(E_INVALIDARG, count);
         *count = 0;
-        RETURN_HR_IF(WINCODEC_ERR_NOTINITIALIZED, File() == nullptr);
-        *count = 1;
+        const auto file = File();
+        RETURN_HR_IF(WINCODEC_ERR_NOTINITIALIZED, file == nullptr);
+        *count = static_cast<UINT>(file->PictureCount());
         return S_OK;
     }
 
@@ -124,9 +126,9 @@ namespace parity::wic
         *frame = nullptr;
         auto file = File();
         RETURN_HR_IF(WINCODEC_ERR_NOTINITIALIZED, file == nullptr);
-        RETURN_HR_IF(WINCODEC_ERR_FRAMEMISSING, index != 0);
+        RETURN_HR_IF(WINCODEC_ERR_FRAMEMISSING, index >= file->PictureCount());
 
-        auto result = Microsoft::WRL::Make<HeifFrame>(std::move(file));
+        auto result = Microsoft::WRL::Make<HeifFrame>(file->PictureAt(index));
         RETURN_IF_NULL_ALLOC(result);
         *frame = result.Detach();
         return S_OK;

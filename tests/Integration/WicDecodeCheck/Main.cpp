@@ -76,6 +76,7 @@ namespace
     {
         Bitmap bitmap;
         bool expectSrgbConversion = false;
+        bool highBitDepth = false;
         std::string error;
     };
 
@@ -131,13 +132,18 @@ namespace
         }
         result.bitmap.milliseconds = MillisecondsSince(start);
 
-        // Parity converts nclx-described wide-gamut pictures to sRGB; libheif does not.
+        // Parity converts nclx-described wide-gamut pictures to sRGB and tone-maps HDR; libheif does not.
+        // Parity delivers more than 8 bits in 16, so the 8-bit comparison differs by rounding.
+        result.highBitDepth = heif_image_handle_get_luma_bits_per_pixel(handle.get()) > 8;
         heif_color_profile_nclx* nclx = nullptr;
-        if (heif_image_handle_get_raw_color_profile_size(handle.get()) == 0 &&
-            heif_image_handle_get_nclx_color_profile(handle.get(), &nclx).code == heif_error_Ok)
+        if (heif_image_handle_get_nclx_color_profile(handle.get(), &nclx).code == heif_error_Ok)
         {
-            result.expectSrgbConversion = nclx->color_primaries != heif_color_primaries_ITU_R_BT_709_5 &&
-                                          nclx->color_primaries != heif_color_primaries_unspecified;
+            const bool hdr = nclx->transfer_characteristics == heif_transfer_characteristic_ITU_R_BT_2100_0_PQ ||
+                             nclx->transfer_characteristics == heif_transfer_characteristic_ITU_R_BT_2100_0_HLG;
+            const bool wideGamut = nclx->color_primaries != heif_color_primaries_ITU_R_BT_709_5 &&
+                                   nclx->color_primaries != heif_color_primaries_unspecified;
+            result.expectSrgbConversion =
+                hdr || (wideGamut && heif_image_handle_get_raw_color_profile_size(handle.get()) == 0);
         }
         heif_nclx_color_profile_free(nclx);
         return result;
@@ -547,6 +553,10 @@ namespace
                 else if (reference.expectSrgbConversion)
                 {
                     std::printf(", converted to sRGB (max difference %d)\n", comparison->maxDifference);
+                }
+                else if (reference.highBitDepth && comparison->maxDifference <= 2)
+                {
+                    std::printf(", matches libheif within 8-bit rounding\n");
                 }
                 else
                 {
