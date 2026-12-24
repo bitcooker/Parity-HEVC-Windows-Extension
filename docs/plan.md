@@ -138,7 +138,7 @@ Can follow phase 4 directly; it does not depend on phases 5 to 8.
   Explorer commands and their installation. On copies of the test pictures and the
   photos, four right turns give pixel-identical decodes for all 23 files; one turn
   matches the original rotated, within 1 level for 4:2:0 photos (chroma upsampling
-  rounding in the decoder). Open: the Explorer check after installation.
+  rounding in the decoder). Installed, Explorer lists both commands for HEIC files, and running "Rotate right (lossless)" through the shell turned a 4032x3024 photo to 3024x4032 in place.
 
 ## Phase 10: Writing HEIC
 
