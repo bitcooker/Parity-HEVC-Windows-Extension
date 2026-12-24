@@ -40,10 +40,16 @@ Behaviour worth knowing:
 
 - **Phase 2, decoder choice.** With our decoder installed (HKLM), WIC still chose the
   CopyTrans HEIC decoder for every test file, and CopyTrans failed on all small ones
-  (`E_FAIL`). Both decoders have the default `ArbitrationPriority` of 0, the highest; a
-  lower value wins and 0 is the minimum, so our registration cannot outrank CopyTrans by
-  that value. While CopyTrans is installed, Paint and Photo Viewer therefore use it
-  instead of ours. To be investigated in phase 4.
+  (`E_FAIL`). With CopyTrans uninstalled, WIC chose Microsoft's HEIF decoder, which
+  fails with `0xC00D5212` (no HEVC decoder in Media Foundation). `ArbitrationPriority`
+  cannot help: 0 is both the default and the best value.
+
+  What decides is `QueryCapability`: WIC asks every matching decoder and prefers the one
+  reporting more capabilities. Microsoft's decoder reports `0x1A` (all images, metadata,
+  thumbnail); ours reported `0x6` (all and some images) and lost. Reporting metadata and
+  thumbnail support as well (`0x1E`) makes WIC choose ours, verified with a test build.
+  Both features are implemented in phase 3. Pattern position and container format GUID
+  made no difference. Whether ours also wins against CopyTrans was not tested.
 
 ## Risks
 

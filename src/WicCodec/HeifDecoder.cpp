@@ -31,7 +31,13 @@ namespace parity::wic
 
         if (supported)
         {
-            *capability = WICBitmapDecoderCapabilityCanDecodeAllImages | WICBitmapDecoderCapabilityCanDecodeSomeImages;
+            // WIC ranks competing decoders by these flags. Microsoft's HEIF decoder, which cannot
+            // decode without the HEVC Video Extensions, reports metadata and thumbnail support too;
+            // without them WIC prefers it over this decoder. Both are implemented in phase 3;
+            // until then GetThumbnail and GetMetadataQueryReader report that they are unavailable,
+            // and callers fall back to the full picture.
+            *capability = WICBitmapDecoderCapabilityCanDecodeAllImages | WICBitmapDecoderCapabilityCanDecodeSomeImages |
+                          WICBitmapDecoderCapabilityCanEnumerateMetadata | WICBitmapDecoderCapabilityCanDecodeThumbnail;
         }
         return S_OK;
     }

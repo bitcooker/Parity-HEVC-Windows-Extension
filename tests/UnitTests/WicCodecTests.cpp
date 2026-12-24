@@ -271,7 +271,9 @@ namespace
         DWORD capability = 0;
         ASSERT_HRESULT_SUCCEEDED(decoder->QueryCapability(stream.get(), &capability));
         EXPECT_EQ(capability, DWORD{WICBitmapDecoderCapabilityCanDecodeAllImages |
-                                    WICBitmapDecoderCapabilityCanDecodeSomeImages});
+                                    WICBitmapDecoderCapabilityCanDecodeSomeImages |
+                                    WICBitmapDecoderCapabilityCanEnumerateMetadata |
+                                    WICBitmapDecoderCapabilityCanDecodeThumbnail});
         ULARGE_INTEGER position{};
         ASSERT_HRESULT_SUCCEEDED(stream->Seek({}, STREAM_SEEK_CUR, &position));
         EXPECT_EQ(position.QuadPart, 100u);
