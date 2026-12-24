@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 // WicDecodeCheck: decodes HEIC files three ways and compares the results.
 //
 //   1. libheif directly: the reference decode.

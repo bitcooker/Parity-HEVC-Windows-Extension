@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 #include "HardwarePlugin.h"
 
 #include <libheif/heif.h>

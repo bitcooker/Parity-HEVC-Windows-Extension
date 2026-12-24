@@ -13,6 +13,9 @@
     tests/Integration/Test-LowMemory.ps1 samples
     tests/Integration/Test-LowMemory.ps1 samples -LimitsMB 48, 96 -Configuration Release-asan
 #>
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 bitcooker
 param(
     [Parameter(Mandatory)]
     [string[]] $Path,

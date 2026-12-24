@@ -17,6 +17,9 @@
     tools/Install.ps1
     tools/Install.ps1 -Configuration Debug
 #>
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 bitcooker
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')]

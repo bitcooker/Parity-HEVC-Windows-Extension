@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 // HeifMux: wraps raw HEVC streams (Annex B, one picture each, as written by `ffmpeg -f hevc`) into a
 // HEIF file, for generating test pictures. Supports colour information (nclx), an alpha plane as an
 // auxiliary picture, and several top-level pictures.

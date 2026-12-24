@@ -10,7 +10,8 @@
     <VcRedist Condition="'$(VcRedist)' == ''"></VcRedist>
     <VcRedistMinor Condition="'$(VcRedistMinor)' == ''">0</VcRedistMinor>
     <VcRedistBuild Condition="'$(VcRedistBuild)' == ''">0</VcRedistBuild>
-    <DefineConstants>Version=$(ProductVersion);BinDir=$(BinDir);VcRedist=$(VcRedist);VcRedistMinor=$(VcRedistMinor);VcRedistBuild=$(VcRedistBuild)</DefineConstants>
+    <StagingDir Condition="'$(StagingDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\installer\staging\</StagingDir>
+    <DefineConstants>StagingDir=$(StagingDir);Version=$(ProductVersion);BinDir=$(BinDir);VcRedist=$(VcRedist);VcRedistMinor=$(VcRedistMinor);VcRedistBuild=$(VcRedistBuild)</DefineConstants>
     <OutputPath>$(MSBuildThisFileDirectory)..\..\out\installer\</OutputPath>
     <IntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\out\installer\obj\Bundle\</IntermediateOutputPath>
   </PropertyGroup>

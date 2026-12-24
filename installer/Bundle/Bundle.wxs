@@ -10,10 +10,13 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <Bundle Name="Parity HEVC Extension" Manufacturer="Parity" Version="$(var.Version)"
-          UpgradeCode="{BAFB50D7-E686-4640-BC4D-09A9A5AA6BC1}">
+  <Bundle Name="Parity HEVC Extension" Manufacturer="bitcooker" Version="$(var.Version)"
+          UpgradeCode="{BAFB50D7-E686-4640-BC4D-09A9A5AA6BC1}"
+          AboutUrl="https://github.com/bitcooker/Parity-HEVC-Windows-Extension"
+          Copyright="Copyright (C) 2026 bitcooker. GNU General Public License v3 or later.">
     <BootstrapperApplication>
-      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl=""
+      <!-- The licence (GPL-3.0-or-later) is shown and has to be accepted before installing. -->
+      <bal:WixStandardBootstrapperApplication Theme="rtfLicense" LicenseFile="$(var.StagingDir)License.rtf"
                                               ShowVersion="yes" SuppressOptionsUI="yes" />
     </BootstrapperApplication>
 

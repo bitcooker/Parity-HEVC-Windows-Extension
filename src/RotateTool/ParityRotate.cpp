@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 // ParityRotate.exe: rotates HEIF files losslessly, for Explorer's "Rotate right/left (lossless)" commands.
 // Usage: ParityRotate.exe --right|--left|--half file...
 

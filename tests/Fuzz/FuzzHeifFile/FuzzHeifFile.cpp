@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 // libFuzzer target: any input as a HEIF file, through everything the WIC decoder does with it.
 // Software decoding only: the GPU path's parser has its own target, and hostile slice data must not
 // reset the GPU while fuzzing.

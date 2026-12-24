@@ -14,6 +14,9 @@
 .EXAMPLE
     tools/Uninstall.ps1
 #>
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 bitcooker
 [CmdletBinding()]
 param()
 

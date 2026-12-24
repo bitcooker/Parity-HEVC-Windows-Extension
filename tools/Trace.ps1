@@ -14,6 +14,9 @@
     tools/Trace.ps1 -Command { out\bin\x64\Release\WicDecodeCheck.exe samples }
     tools/Trace.ps1 -Show $env:TEMP\parity-hevc.etl     # print a recorded trace again (no administrator)
 #>
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 bitcooker
 [CmdletBinding(DefaultParameterSetName = 'Wait')]
 param(
     [Parameter(ParameterSetName = 'Wait')]

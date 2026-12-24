@@ -17,7 +17,9 @@
 
 Both are per machine and need an administrator. Silent install and removal:
 `ParityHevcExtensionSetup.exe /quiet` and `/uninstall /quiet`, or
-`msiexec /i ParityHevcExtension.msi /qn`.
+`msiexec /i ParityHevcExtension.msi /qn`. Both install `License.txt` (GPL-3.0-or-later) and
+`ThirdPartyNotices.txt` (the licences of x265, libheif, libde265 and WIL) into the program
+folder; the setup shows the licence, to be accepted, before installing.
 
 ## What the MSI does
 
@@ -77,4 +79,4 @@ settings (vcpkg) away from the WiX projects.
   creates no tag until it is published.
 
 The repository is private, so artifacts and releases are visible only to its owner and
-collaborators: the setup is not distributed ([docs/legal.md](../docs/legal.md)).
+collaborators: the setup is not published ([docs/legal.md](../docs/legal.md)).

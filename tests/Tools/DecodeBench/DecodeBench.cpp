@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 // Decodes HEIC files with libde265 and with the GPU, checks that both give the same pixels and
 // reports the times. Usage: DecodeBench [--repeat N] file.heic ...
 // With --dump-hevc folder, writes the HEVC decoder input of every coded picture instead, as seeds

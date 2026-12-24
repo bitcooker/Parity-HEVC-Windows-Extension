@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 #include "Tracing.h"
 
 // Parity.HevcExtension: {397fcabf-59de-5b48-244b-aa2307f3a1b9}

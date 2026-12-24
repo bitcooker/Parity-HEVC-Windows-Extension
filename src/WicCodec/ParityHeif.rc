@@ -23,7 +23,7 @@ BEGIN
             VALUE "FileDescription", "Parity HEIF decoder for the Windows Imaging Component"
             VALUE "FileVersion", PARITY_VERSION_TEXT
             VALUE "InternalName", "ParityHeif"
-            VALUE "LegalCopyright", "Personal use only. All rights reserved."
+            VALUE "LegalCopyright", "Copyright (C) 2026 bitcooker. GPL-3.0-or-later."
             VALUE "OriginalFilename", "ParityHeif.dll"
             VALUE "ProductName", "Parity HEVC Windows Extension"
             VALUE "ProductVersion", PARITY_VERSION_TEXT

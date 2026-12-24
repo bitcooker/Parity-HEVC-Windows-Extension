@@ -20,6 +20,9 @@
     tools/Fuzz.ps1 -Target FuzzHeifFile -PlateauHours 2 -Workers 4   # overnight: until coverage stops growing
     tools/Fuzz.ps1 -Reproduce fuzz\crashes\FuzzHeifFile\crash-1234
 #>
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 bitcooker
 [CmdletBinding(DefaultParameterSetName = 'Fuzz')]
 param(
     [Parameter(ParameterSetName = 'Fuzz')]

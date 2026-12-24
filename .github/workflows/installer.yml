@@ -2,8 +2,8 @@
 # Windows runner, runs the unit tests, and uploads the setup as the artifact ParityHevcExtension-setup.
 # Run by hand for a test build, and by release.yml, which publishes releases.
 #
-# The repository is private: the setup contains an HEVC decoder and x265 (GPL), and is not distributed
-# (docs/legal.md). Artifacts and releases are visible only to people with access to the repository.
+# The repository is private: the setup (GPL-3.0-or-later) contains HEVC codecs, which patents restrict, and is
+# not published (docs/legal.md). Artifacts and releases are visible only to people with access to it.
 name: Installer
 
 on:

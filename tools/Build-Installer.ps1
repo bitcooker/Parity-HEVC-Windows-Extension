@@ -18,6 +18,9 @@
     tools/Build-Installer.ps1
     tools/Build-Installer.ps1 -NoBuild      # package the binaries already in out\bin\x64\Release
 #>
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 bitcooker
 [CmdletBinding()]
 param(
     [switch] $NoBuild
@@ -35,6 +38,36 @@ foreach ($name in 'ParityHeif.dll', 'ParityHevc.dll', 'ParityRotate.exe', 'Parit
         throw "$name is missing in $binDir; build Release first."
     }
 }
+
+# Licence files: installed with the extension (License.txt, ThirdPartyNotices.txt) and shown by the setup
+# (License.rtf). The third-party texts come from vcpkg, for the versions actually built.
+$staging = Join-Path $repoRoot 'out\installer\staging\'
+New-Item -ItemType Directory $staging -Force | Out-Null
+$license = Get-Content (Join-Path $repoRoot 'LICENSE') -Raw
+Set-Content (Join-Path $staging 'License.txt') $license -NoNewline
+$share = Join-Path $repoRoot 'vcpkg_installed\x64-windows-static-md\share'
+$notices = [System.Text.StringBuilder]::new()
+[void]$notices.AppendLine('Parity HEVC Extension - third-party notices')
+[void]$notices.AppendLine('')
+[void]$notices.AppendLine('Parity HEVC Extension is licensed under the GNU General Public License, version 3 or later')
+[void]$notices.AppendLine('(License.txt). Its binaries contain the components below, statically linked; their licences follow.')
+foreach ($port in 'x265', 'libheif', 'libde265', 'wil') {
+    $spdx = Get-Content (Join-Path $share "$port\vcpkg.spdx.json") -Raw | ConvertFrom-Json
+    $package = $spdx.packages | Where-Object name -EQ $port | Select-Object -First 1
+    [void]$notices.AppendLine('')
+    [void]$notices.AppendLine(('=' * 100))
+    [void]$notices.AppendLine("$port $($package.versionInfo -replace '#\d+$') - $($package.licenseConcluded) - $($package.homepage)")
+    [void]$notices.AppendLine(('=' * 100))
+    [void]$notices.AppendLine('')
+    [void]$notices.AppendLine((Get-Content (Join-Path $share "$port\copyright") -Raw).TrimEnd())
+}
+Set-Content (Join-Path $staging 'ThirdPartyNotices.txt') $notices.ToString() -NoNewline
+$rtf = [System.Text.StringBuilder]::new('{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Segoe UI;}}\viewkind4\uc1\pard\f0\fs16 ')
+foreach ($line in ($license -split "`r?`n")) {
+    [void]$rtf.Append(($line -replace '\\', '\\' -replace '\{', '\{' -replace '\}', '\}')).Append('\par ')
+}
+[void]$rtf.Append('}')
+Set-Content (Join-Path $staging 'License.rtf') $rtf.ToString() -NoNewline -Encoding ascii
 
 # The version, as 1.2.3.4 for Windows Installer and 1,2,3,4 for Active Setup.
 $header = Get-Content (Join-Path $repoRoot 'src\WicCodec\Version.h') -Raw
@@ -73,7 +106,7 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 
 # The bundle builds the MSI through its project reference.
 & $dotnet build (Join-Path $repoRoot 'installer\Bundle\Bundle.wixproj') -c Release -nologo -v:minimal `
-    "-p:ProductVersion=$version" "-p:ActiveSetupVersion=$($parts -join '%2C')" "-p:BinDir=$binDir" `
+    "-p:ProductVersion=$version" "-p:ActiveSetupVersion=$($parts -join '%2C')" "-p:BinDir=$binDir" "-p:StagingDir=$staging" `
     "-p:VcRedist=$vcRedist" "-p:VcRedistMinor=$($vcVersion.Minor)" "-p:VcRedistBuild=$($vcVersion.Build)"
 if ($LASTEXITCODE -ne 0) {
     throw "The installer build failed with exit code $LASTEXITCODE."

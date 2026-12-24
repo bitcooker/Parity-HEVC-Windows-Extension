@@ -15,6 +15,9 @@
     tools/Run-AppVerifier.ps1
     tools/Run-AppVerifier.ps1 -Photos samples
 #>
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 bitcooker
 param(
     [string] $Configuration = 'Release',
 

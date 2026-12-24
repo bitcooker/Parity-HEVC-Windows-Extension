@@ -20,10 +20,10 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "Parity"
-            VALUE "FileDescription", "Parity HEVC video decoder for Media Foundation"
+            VALUE "FileDescription", "Parity HEVC video decoder and encoder for Media Foundation"
             VALUE "FileVersion", PARITY_VERSION_TEXT
             VALUE "InternalName", "ParityHevc"
-            VALUE "LegalCopyright", "Personal use only. All rights reserved."
+            VALUE "LegalCopyright", "Copyright (C) 2026 bitcooker. GPL-3.0-or-later."
             VALUE "OriginalFilename", "ParityHevc.dll"
             VALUE "ProductName", "Parity HEVC Windows Extension"
             VALUE "ProductVersion", PARITY_VERSION_TEXT

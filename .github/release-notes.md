@@ -2,8 +2,9 @@ HEIC/HEIF photos and HEVC video for Windows without Microsoft's paid HEVC Video 
 Explorer thumbnails and details, Photos, Photo Viewer and Paint open HEIC; Photos and Paint
 save HEIC; Explorer gets "Rotate right/left (lossless)"; video players get an HEVC decoder.
 
-> **Personal use only.** This build contains an HEVC decoder and encoder (x265, GPL-2.0) and
-> is not for distribution; see `docs/legal.md`.
+> **Licence:** GNU GPL v3 or later (`License.txt` and `ThirdPartyNotices.txt` are installed
+> with it). **Personal use:** HEVC is covered by patents, which the GPL does not license;
+> do not pass this build on. See `docs/legal.md`.
 
 ## Assets
 
@@ -11,6 +12,7 @@ save HEIC; Explorer gets "Rotate right/left (lossless)"; video players get an HE
 |---|---|---|
 | **`{{SETUP}}`** | The setup: installs the Microsoft Visual C++ 2015-2022 Redistributable (x64) when needed, the extension, and Microsoft's HEIF Image Extension from the Microsoft Store when it is missing. | **Use this one.** Run it as administrator; uninstall from Settings > Apps. |
 | `{{MSI}}` | The extension alone, as a Windows Installer package. | Scripted or managed installs (`msiexec`, Intune, Group Policy) on machines that already have the Visual C++ 2015-2022 Redistributable (x64). Installs neither the runtime nor the HEIF Image Extension. |
+| Source code (zip, tar.gz) | GitHub's archive of the repository at this release. | The complete source under the GPL; build it with `tools/Build-Installer.ps1` (see README). |
 | `SHA256SUMS.txt` | SHA-256 checksums of the two files above. | Checking a download: `Get-FileHash <file>` in PowerShell, or `sha256sum -c SHA256SUMS.txt`. |
 
 The files are not code-signed, so Windows SmartScreen may warn before running the setup

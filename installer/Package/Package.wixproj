@@ -8,7 +8,8 @@
     <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.0.0</ProductVersion>
     <ActiveSetupVersion Condition="'$(ActiveSetupVersion)' == ''">0,1,0,0</ActiveSetupVersion>
     <BinDir Condition="'$(BinDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\bin\x64\Release\</BinDir>
-    <DefineConstants>Version=$(ProductVersion);ActiveSetupVersion=$(ActiveSetupVersion);BinDir=$(BinDir)</DefineConstants>
+    <StagingDir Condition="'$(StagingDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\installer\staging\</StagingDir>
+    <DefineConstants>StagingDir=$(StagingDir);Version=$(ProductVersion);ActiveSetupVersion=$(ActiveSetupVersion);BinDir=$(BinDir)</DefineConstants>
     <OutputPath>$(MSBuildThisFileDirectory)..\..\out\installer\</OutputPath>
     <IntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\out\installer\obj\Package\</IntermediateOutputPath>
   </PropertyGroup>

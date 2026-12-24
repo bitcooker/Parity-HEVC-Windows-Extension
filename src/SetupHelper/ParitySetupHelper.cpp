@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 // ParitySetupHelper: run by the setup bundle as the signed-in user. Installs Microsoft's HEIF Image
 // Extension from the Microsoft Store with winget when the user does not have it: Paint and Photos decode
 // HEIC through its decoder, and Windows' HEIF encoder (saving HEIC from Photos, Paint and Photo Viewer)

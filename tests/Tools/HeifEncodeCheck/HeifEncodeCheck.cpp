@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 // HeifEncodeCheck: saves pictures as HEIC through Windows' HEIF encoder, the way Photos, Paint and Photo
 // Viewer do, then decodes the result with libheif and compares it with the source.
 //

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 // libFuzzer target: the HEVC header parser that feeds the GPU, on libheif's decoder input format
 // (length-prefixed NAL units). Seeds come from DecodeBench --dump-hevc.
 

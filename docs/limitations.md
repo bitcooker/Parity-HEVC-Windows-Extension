@@ -147,7 +147,7 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
   its parameter sets pass validation, but the slice data itself is the GPU driver's to
   handle; set `HardwareDecoding` to 0 (see [architecture.md](architecture.md)) to keep
   everything on the CPU.
-- **Not distributable.** See [legal.md](legal.md).
+- **Not published.** The code is GPL-3.0-or-later, but HEVC patents restrict distribution; the repository is private. See [legal.md](legal.md).
 - **Memory exhaustion.** When memory runs out, decodes fail with `E_OUTOFMEMORY` and the
   host keeps running. At the very edge, when not even a thread's stack can grow, Windows
   ends the process with a stack overflow; that affects every program and cannot be

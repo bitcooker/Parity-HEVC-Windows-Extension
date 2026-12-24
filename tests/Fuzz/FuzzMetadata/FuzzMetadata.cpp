@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 bitcooker
+
 // libFuzzer target: EXIF and XMP orientation rewriting. The first byte chooses which.
 
 #include <cstddef>

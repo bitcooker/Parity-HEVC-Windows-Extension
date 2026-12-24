@@ -14,7 +14,7 @@
   preferred-transform values; they name classes that no longer exist, which Media Foundation ignores.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Parity HEVC Extension" Manufacturer="Parity" Version="$(var.Version)"
+  <Package Name="Parity HEVC Extension" Manufacturer="bitcooker" Version="$(var.Version)"
            UpgradeCode="{3216D4AC-4036-4B0B-A79F-4D494B6ECF93}" Scope="perMachine" Compressed="yes"
            InstallerVersion="500">
     <SummaryInformation Description="HEIC/HEIF and HEVC support for Windows (personal use)" />
@@ -41,6 +41,7 @@
 
     <Property Id="ARPCOMMENTS" Value="HEIC/HEIF decoding, HEVC video decoding and encoding for Windows." />
     <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/bitcooker/Parity-HEVC-Windows-Extension" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Parity HEVC Extension" />
@@ -68,6 +69,12 @@
       </Component>
       <Component Id="ParityRotate" Bitness="always64">
         <File Id="ParityRotate.exe" Source="$(var.BinDir)ParityRotate.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="License" Bitness="always64">
+        <File Id="License.txt" Source="$(var.StagingDir)License.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="ThirdPartyNotices" Bitness="always64">
+        <File Id="ThirdPartyNotices.txt" Source="$(var.StagingDir)ThirdPartyNotices.txt" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 

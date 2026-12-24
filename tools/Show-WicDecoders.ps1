@@ -13,6 +13,9 @@
     tools/Show-WicDecoders.ps1 -All
     tools/Show-WicDecoders.ps1 samples\IMG_0001.HEIC
 #>
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 bitcooker
 [CmdletBinding()]
 param(
     # A file to open through WIC.

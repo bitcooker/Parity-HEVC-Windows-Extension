@@ -27,6 +27,9 @@
     tools/New-TestImages.ps1
     tools/New-TestImages.ps1 -Set Muxed
 #>
+
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 bitcooker
 [CmdletBinding()]
 param(
     [string] $Parity,
