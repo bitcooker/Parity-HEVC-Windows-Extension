@@ -113,45 +113,45 @@ in phase 4, before the optional work.
 
 Can follow phase 4 directly; it does not depend on phases 5 to 8.
 
-- Trace which WIC interfaces Photo Viewer (and Explorer's rotate command, if it uses
-  WIC) call to save a rotation; implement only those, likely a fast metadata encoder
-  (`IWICFastMetadataEncoder`) for HEIF.
-- Rotation and mirroring are stored by rewriting the primary picture's `irot` and `imir`
-  properties; the HEVC data is not touched, so nothing is recompressed. EXIF orientation
-  stays 1.
-- Safe writing: write a complete new file next to the original, then replace it
-  atomically (`ReplaceFileW`); keep timestamps; never leave a half-written file. Files
-  whose layout cannot be updated safely are refused rather than risked.
-- **Check:** rotating in Photo Viewer saves; the result decodes upright in our decoder,
-  in libheif and in Parity; the HEVC data is byte-identical before and after; repeated
-  rotation returns to the original; a failure part-way leaves the original intact.
+- **Finding:** Photo Viewer does not rotate losslessly. Traced inside its process, it
+  creates Windows' built-in HEIF encoder (`CreateEncoder(GUID_ContainerFormatHeif)`),
+  rotates the decoded pixels with a flip-rotator and re-encodes the whole picture, which
+  fails without an HEVC encoder (phase 10 fixes that, as a lossy re-encode). Photos'
+  and Paint's "Save as" use the same encoder. No WIC interface of a decoder is involved,
+  so a fast metadata encoder would not be used.
+- **So lossless rotation is our own Explorer command:** "Rotate right (lossless)" and
+  "Rotate left (lossless)" in the context menu of `.heic`, `.heif` and `.hif` files
+  (Windows 11: under "Show more options"), run by a small program installed with the
+  DLL (`ParityRotate.exe`).
+- Rotation and mirroring are stored by rewriting the HEIF transformation properties
+  (`irot`, combined with an existing `imir`) of the primary picture and its thumbnails;
+  the HEVC data is not touched, so nothing is recompressed. Item locations after the
+  `meta` box move by the size change and are updated. EXIF orientation stays as it is.
+- Safe writing: write a complete new file next to the original, check that it opens and
+  decodes, then replace the original (`ReplaceFileW`, which keeps the creation time and
+  attributes); never leave a half-written file. Files whose layout cannot be updated
+  safely are refused rather than risked.
+- **Check:** rotating from Explorer saves; the result decodes rotated in our decoder and
+  libheif; the HEVC data is byte-identical before and after; four rotations return to
+  the original orientation; a failure part-way leaves the original intact.
 
 ## Phase 10: Writing HEIC
 
-Can follow phase 6; it shares phase 9's safe writing. Saving from the Photos app is the
-goal: today "Save as" HEIC there writes an empty (0-byte) file, because Windows' built-in
-HEIF encoder needs the HEVC encoder from Microsoft's paid extension.
+Can follow phase 8. Saving from Windows apps is the goal: today "Save as" HEIC in Photos
+and Paint, and rotating in Photo Viewer, fail (Photos writes an empty, 0-byte file)
+because Windows' built-in HEIF encoder needs an HEVC encoder.
 
-- **First, trace who can be reached**, as phase 4 did for decoding: which encoder Photos'
-  "Save as" uses (WinRT `BitmapEncoder` with `HeifEncoderId`, or WIC by container), and
-  whether a third-party encoder registered for the HEIF container is ever chosen.
-  Windows' built-in codecs bypassed ours for decoding in Paint, so the same may happen
-  here. Present the findings and the options (a WIC encoder, a Media Foundation HEVC
-  encoder that Windows' own HEIF encoder accepts, or an Explorer "Convert to HEIC"
-  command) before building.
-- **WIC encoder** (`IWICBitmapEncoder`, `IWICBitmapFrameEncode`) for `.heic`: 8-bit
-  pictures from `32bppBGR`/`BGRA` (alpha as an auxiliary picture), quality from WIC's
-  `ImageQuality` option, ICC profile, EXIF and XMP (`IWICMetadataBlockWriter`),
-  orientation stored as HEIF transformations, an embedded thumbnail. libheif writes the
-  container.
-- **HEVC encoding:** the GPU's hardware encoder through Media Foundation (the reference
-  machine has *Intel Hardware H265 Encoder MFT*, shipped with the graphics driver, not
-  with Microsoft's extension), wrapped as a libheif encoder plugin; a software encoder
-  (x265 or kvazaar through libheif) for machines without one. Large pictures are coded
-  as grids of 512 x 512 tiles, as phones do.
-- Safe writing as in phase 9: the caller's stream receives a complete file or an error,
-  never a partial one.
-- **Check:** "Save as" HEIC from Photos (or the reachable path found above) writes a
-  file that decodes in our decoder, libheif, Parity and on an iPhone; quality at
-  default settings is visually lossless (PSNR against the source above 40 dB); EXIF
-  (date, camera, GPS) and the ICC profile survive; a 12-megapixel save takes under 2 s.
+- **Finding (phase 9):** Windows' HEIF encoder enumerates Media Foundation video encoders
+  with `MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER_APPROVED_ONLY` for output
+  `HEVC` and `HVCF`. Intel's hardware encoder is asynchronous and is not considered. As in
+  phase 8, a synchronous encoder registered with `MFTRegister` and preferred for the user
+  (`HKCU\...\Transforms\PreferredByOutputType`) should be accepted.
+- **HEVC encoder for Media Foundation** (`IMFTransform`, synchronous) with x265: NV12 and
+  I420 input (and whatever Windows' HEIF encoder offers), quality and bit rate from the
+  codec API properties it sets, intra-only output for still pictures, Annex B output with
+  parameter sets. Windows' HEIF encoder keeps writing the container, EXIF and thumbnails.
+- x265 is GPL-2.0; fine for personal use, see [legal.md](legal.md).
+- **Check:** "Save as" HEIC from Photos and Paint writes a file that decodes in our
+  decoder, libheif and on an iPhone; rotating in Photo Viewer saves; quality at default
+  settings is visually lossless (PSNR against the source above 40 dB); EXIF survives; a
+  12-megapixel save takes under 3 s.

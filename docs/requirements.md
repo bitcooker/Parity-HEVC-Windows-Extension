@@ -20,7 +20,7 @@ Priorities: **M** must, **S** should, **C** could.
 | F12 | Additional pictures as extra WIC frames | C |
 | F13 | HEVC decoding for video apps (a Media Foundation decoder) | C |
 | F14 | Writing HEIC: save as HEIC from Windows apps such as Photos (WIC encoder, phase 10) | S |
-| F15 | Save rotation and mirroring from viewers such as Photo Viewer, losslessly (HEIF transformation properties only, phase 9) | S |
+| F15 | Rotate HEIC files losslessly from Explorer (HEIF transformation properties only, phase 9); rotating in viewers re-encodes through phase 10 | S |
 
 ## Quality requirements
 
