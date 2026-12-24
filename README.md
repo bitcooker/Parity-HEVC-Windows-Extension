@@ -14,9 +14,10 @@ programs. Paint is the exception: it insists on Microsoft's own HEIF decoder (se
 
 ## Status
 
-Phases 1 to 5 done. `ParityHeif.dll` decodes HEIC files through WIC: single pictures and
+Phases 1 to 6 done. `ParityHeif.dll` decodes HEIC files through WIC: single pictures and
 grids, with rotation, mirroring and cropping applied; 8- and 10-bit, alpha, HDR (PQ and
-HLG, tone-mapped to SDR), further pictures as frames; ICC and nclx colour handling. It
+HLG, tone-mapped to SDR), further pictures as frames; ICC and nclx colour handling. Large
+pictures are decoded on the GPU (Direct3D 11 Video), with libde265 as the fallback. It
 exposes EXIF and XMP metadata for Explorer's Details columns,
 and serves thumbnails from the embedded HEIF thumbnail or a scaled decode. The Photos
 app uses it; Paint needs the optional phase 8.
@@ -30,7 +31,7 @@ flowchart LR
     apps["Explorer, Photos, Photo Viewer, ..."] --> wic["Windows Imaging Component"]
     wic --> codec["ParityHeif.dll<br/>WIC decoder + metadata"]
     explorer["Explorer thumbnails and details"] --> builtin["Windows photo thumbnail and<br/>property handlers"] --> wic
-    codec --> libheif["libheif (HEIF container)"] --> hevc["HEVC decoding:<br/>libde265 (software)<br/>D3D11 video (GPU, later)"]
+    codec --> libheif["libheif (HEIF container)"] --> hevc["HEVC decoding:<br/>D3D11 video (GPU)<br/>libde265 (software)"]
 ```
 
 One COM DLL registers as a WIC decoder for `.heic`, `.heif` and `.hif`. Windows' own
@@ -58,6 +59,7 @@ tests/UnitTests/     GoogleTest unit tests for src/Common and the codec classes
 tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the shell
 tests/data/          generated test pictures (tools/New-TestImages.ps1)
 tests/Tools/HeifMux/ wraps raw HEVC into HEIF, for test pictures Parity cannot make
+tests/Tools/DecodeBench/ compares and times GPU and CPU decoding
 tools/               install, uninstall and diagnostic scripts
 samples/             local test images (not committed)
 docs/                documentation
@@ -93,3 +95,12 @@ Compare decoding of real photos with libheif's, without installing:
 ```powershell
 out\bin\x64\Release\WicDecodeCheck.exe --png out\png samples
 ```
+
+Compare and time GPU and CPU decoding (the pixels must be identical):
+
+```powershell
+out\bin\x64\Release\DecodeBench.exe (Get-ChildItem samples\*.heic).FullName
+```
+
+GPU decoding is on by default. To turn it off, set the DWORD `HardwareDecoding` to 0
+under `HKLM\SOFTWARE\Parity\HEVC Extension`; it applies to the next file opened.

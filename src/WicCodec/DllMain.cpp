@@ -8,6 +8,7 @@
 #include <wil/win32_helpers.h>
 #include <wrl/module.h>
 
+#include "Common/D3d11HevcDecoder.h"
 #include "HeifDecoder.h"
 #include "Registration.h"
 
@@ -35,7 +36,13 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** object)
 
 STDAPI DllCanUnloadNow()
 {
-    return Module<InProc>::GetModule().GetObjectCount() == 0 ? S_OK : S_FALSE;
+    if (Module<InProc>::GetModule().GetObjectCount() != 0)
+    {
+        return S_FALSE;
+    }
+    // Outside the loader lock, unlike DllMain: the GPU device must go before the DLL is unloaded.
+    parity::gpu::ReleaseResources();
+    return S_OK;
 }
 
 STDAPI DllRegisterServer()

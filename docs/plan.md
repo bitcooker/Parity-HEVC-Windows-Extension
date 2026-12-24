@@ -68,6 +68,9 @@ in phase 4, before the optional work.
   fallback to libde265.
 - **Check:** output matches libde265 within rounding; full decodes faster on Iris Xe; no
   regression when the GPU is unavailable.
+- **Done.** Output is identical to libde265's; full decodes of the sample photos take 55
+  to 80 % of the time (details in [architecture.md](architecture.md)). Unsupported
+  pictures and failures fall back to libde265, and `HardwareDecoding=0` turns it off.
 
 ## Phase 7: Hardening
 

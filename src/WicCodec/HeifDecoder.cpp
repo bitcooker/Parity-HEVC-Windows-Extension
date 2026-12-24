@@ -8,6 +8,24 @@
 
 namespace parity::wic
 {
+    namespace
+    {
+        // HKLM\SOFTWARE\Parity\HEVC Extension, value HardwareDecoding (DWORD): 0 turns GPU decoding
+        // off. Read for every file, so a change applies without restarting programs.
+        heif::HevcDecoder ConfiguredHevcDecoder() noexcept
+        {
+            DWORD value = 1;
+            DWORD size = sizeof(value);
+            if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Parity\\HEVC Extension", L"HardwareDecoding",
+                             RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS &&
+                value == 0)
+            {
+                return heif::HevcDecoder::Software;
+            }
+            return heif::HevcDecoder::Automatic;
+        }
+    }
+
     std::shared_ptr<heif::HeifFile> HeifDecoder::File() const
     {
         const auto lock = lock_.lock_shared();
@@ -48,7 +66,7 @@ namespace parity::wic
         RETURN_HR_IF_NULL(E_INVALIDARG, stream);
         const auto lock = lock_.lock_exclusive();
         RETURN_HR_IF(WINCODEC_ERR_WRONGSTATE, file_ != nullptr);
-        file_ = heif::HeifFile::Open(stream);
+        file_ = heif::HeifFile::Open(stream, {}, ConfiguredHevcDecoder());
         return S_OK;
     }
     PARITY_CATCH_RETURN();

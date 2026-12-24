@@ -29,3 +29,5 @@ Main and Main 10 decoding.
 
 - The software path works everywhere from phase 2.
 - The GPU backend needs an HEVC header parser and careful validation against libde265.
+- Implemented in phase 6 as a libheif decoder plugin, so libheif's grid, alpha and colour
+  handling stay shared by both backends.

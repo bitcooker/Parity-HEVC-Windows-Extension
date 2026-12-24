@@ -26,9 +26,12 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ItemGroup>
     <ClInclude Include="ColorConversion.h" />
+    <ClInclude Include="D3d11HevcDecoder.h" />
+    <ClInclude Include="HardwarePlugin.h" />
     <ClInclude Include="HeifError.h" />
     <ClInclude Include="HeifFile.h" />
     <ClInclude Include="HeifLibrary.h" />
+    <ClInclude Include="HevcBitstream.h" />
     <ClInclude Include="Metadata.h" />
     <ClInclude Include="Parallel.h" />
     <ClInclude Include="Picture.h" />
@@ -37,9 +40,12 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="ColorConversion.cpp" />
+    <ClCompile Include="D3d11HevcDecoder.cpp" />
+    <ClCompile Include="HardwarePlugin.cpp" />
     <ClCompile Include="HeifError.cpp" />
     <ClCompile Include="HeifFile.cpp" />
     <ClCompile Include="HeifLibrary.cpp" />
+    <ClCompile Include="HevcBitstream.cpp" />
     <ClCompile Include="Metadata.cpp" />
     <ClCompile Include="Picture.cpp" />
     <ClCompile Include="Scaling.cpp" />

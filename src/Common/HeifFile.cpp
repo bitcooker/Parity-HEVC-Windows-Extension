@@ -12,6 +12,7 @@
 #include <libheif/heif_metadata.h>
 #include <libheif/heif_aux_images.h>
 
+#include "HardwarePlugin.h"
 #include "HeifError.h"
 #include "Metadata.h"
 #include "Parallel.h"
@@ -156,10 +157,11 @@ namespace parity::heif
         ThrowIfFailed(error);
     }
 
-    std::shared_ptr<HeifFile> HeifFile::Open(IStream* stream, const Limits& limits)
+    std::shared_ptr<HeifFile> HeifFile::Open(IStream* stream, const Limits& limits, HevcDecoder decoder)
     {
         std::shared_ptr<HeifFile> file(new HeifFile());
         file->limits_ = limits;
+        file->decoder_ = decoder;
         file->reader_ = std::make_unique<StreamReader>(stream);
 
         std::array<uint8_t, 512> prefix{};
@@ -484,6 +486,19 @@ namespace parity::heif
         return picture_ != nullptr;
     }
 
+    const char* HeifPicture::DecoderId(uint32_t width, uint32_t height) const noexcept
+    {
+        switch (file_.decoder_)
+        {
+        case HevcDecoder::Software:
+            return kSoftwareDecoderId;
+        case HevcDecoder::Hardware:
+            return kHardwareDecoderId;
+        default:
+            return uint64_t{width} * height >= kHardwareMinimumPixels ? kHardwareDecoderId : kSoftwareDecoderId;
+        }
+    }
+
     Picture HeifPicture::DecodeHandle(heif_image_handle* handle, uint32_t width, uint32_t height, PixelLayout layout,
                                       int codecThreads)
     {
@@ -497,6 +512,7 @@ namespace parity::heif
         const bool alpha = HasAlpha(layout);
         options->convert_hdr_to_8bit = wide ? 0 : 1;
         options->num_codec_threads = codecThreads;
+        options->decoder_id = DecoderId(width, height);
         const heif_chroma chroma = wide ? (alpha ? heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RRGGBB_LE)
                                         : (alpha ? heif_chroma_interleaved_RGBA : heif_chroma_interleaved_RGB);
 
@@ -600,6 +616,7 @@ namespace parity::heif
             throw Error(ErrorKind::OutOfMemory, "heif_decoding_options_alloc failed");
         }
         options->num_codec_threads = isGrid_ ? 1 : DecodingThreads();
+        options->decoder_id = DecoderId(width_, height_);
 
         // The coded colour space, with transformations applied.
         heif_image* decoded = nullptr;

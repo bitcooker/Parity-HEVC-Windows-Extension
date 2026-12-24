@@ -22,6 +22,19 @@ namespace parity::heif
     class HeifPicture;
     class StreamReader;
 
+    // Which HEVC decoder pictures go through.
+    enum class HevcDecoder
+    {
+        // The GPU for pictures of at least kHardwareMinimumPixels, libde265 for smaller ones, where
+        // starting the GPU would take longer than decoding.
+        Automatic,
+        Software,
+        // The GPU whenever it can; libde265 for what it cannot decode.
+        Hardware,
+    };
+
+    inline constexpr uint64_t kHardwareMinimumPixels = 2u << 20;
+
     // Limits that protect the host process from hostile or oversized files.
     struct Limits
     {
@@ -47,7 +60,8 @@ namespace parity::heif
         HeifFile& operator=(const HeifFile&) = delete;
 
         // Opens the file at the stream's current position. Throws Error.
-        [[nodiscard]] static std::shared_ptr<HeifFile> Open(IStream* stream, const Limits& limits = {});
+        [[nodiscard]] static std::shared_ptr<HeifFile> Open(IStream* stream, const Limits& limits = {},
+                                                            HevcDecoder decoder = HevcDecoder::Automatic);
 
         // True when the stream holds a HEIF file whose primary picture is HEVC-coded. Never throws;
         // moves the stream position.
@@ -78,6 +92,7 @@ namespace parity::heif
         std::unique_ptr<StreamReader> reader_;
         heif_context* context_ = nullptr;
         Limits limits_;
+        HevcDecoder decoder_ = HevcDecoder::Automatic;
         std::mutex mutex_;
         std::vector<std::unique_ptr<HeifPicture>> pictures_;
         HeifPicture* decoded_ = nullptr; // the picture whose full decode is cached, guarded by mutex_
@@ -181,6 +196,8 @@ namespace parity::heif
         void ReadMetadata(size_t maxBytes);
         void FindThumbnail();
         const ColourConverter* Converter();
+        // The libheif decoder id for a picture of this size.
+        [[nodiscard]] const char* DecoderId(uint32_t width, uint32_t height) const noexcept;
         Picture DecodeHandle(heif_image_handle* handle, uint32_t width, uint32_t height, PixelLayout layout,
                              int codecThreads);
 

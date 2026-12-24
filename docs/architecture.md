@@ -43,7 +43,7 @@ flowchart TD
         limits["Security limits"]
         trace["TraceLogging provider"]
     end
-    hevc["HEVC backends:<br/>libde265 (software)<br/>Direct3D 11 Video (GPU, phase 6)"]
+    hevc["HEVC backends:<br/>Direct3D 11 Video (GPU)<br/>libde265 (software, fallback)"]
     factory --> decoder --> frame
     frame --> reader --> hevc
     frame --> pixels & colour
@@ -104,16 +104,43 @@ thin COM layer: it translates WIC calls into `Common` calls, and exceptions into
 - Registered with `ThreadingModel=Both`. Objects are free-threaded and guard their state
   with a lock, because WIC may call them from several threads.
 - The DLL counts live objects and implements `DllCanUnloadNow`, so hosts can unload it.
-- No global state except libheif initialisation (once per process) and the TraceLogging
-  provider.
+- No global state except libheif initialisation (once per process, which also registers
+  the GPU plugin), the GPU device with its decoder pool, and the TraceLogging provider.
 
-## Hardware decoding (phase 6)
+## Hardware decoding
 
 Direct3D 11 Video (DXVA) is the vendor-neutral, Microsoft-recommended way to use a GPU's
-fixed-function HEVC decoder (`D3D11_DECODER_PROFILE_HEVC_VLD_MAIN`/`MAIN10`). It needs
-our own HEVC header parsing to fill the DXVA picture parameters, which is why it comes
-after the software path. The backend is chosen per picture; any failure falls back to
-libde265.
+fixed-function HEVC decoder (`D3D11_DECODER_PROFILE_HEVC_VLD_MAIN`/`MAIN10`).
+
+- **Plugin.** `HardwarePlugin` is a libheif decoder plugin (API version 5) with a higher
+  priority than libde265, registered once per process. libheif keeps doing everything
+  else (grids, alpha, transformations, YCbCr to RGB), so GPU and CPU differ only in who
+  decodes the HEVC data. The plugin collects the data libheif pushes for one coded
+  picture (a grid tile or a whole picture), tries the GPU, and on any failure replays it
+  into libheif's libde265 plugin.
+- **Parsing.** `HevcBitstream` parses the parameter sets and the first slice header
+  (ITU-T H.265 7.3) to fill `DXVA_PicParams_HEVC` and, with scaling lists,
+  `DXVA_Qmatrix_HEVC`. Slices go to the GPU in the short format, which lets the GPU parse
+  slice headers itself. Only what HEIF photos use is accepted: one intra (IRAP) picture,
+  4:2:0, 8 or 10 bits, Main, Main 10 or Main Still Picture tools. Anything else (4:4:4,
+  4:0:0 alpha planes, range extensions, references to other pictures) goes to libde265.
+  Values are range-checked so the GPU only sees well-formed parameters.
+- **Device.** One Direct3D 11 device per process, on the adapter with the lowest power
+  use that decodes HEVC Main (`DXGI_GPU_PREFERENCE_MINIMUM_POWER`), so laptops with a
+  discrete GPU keep it asleep. Decoders with their surfaces are pooled by size, which
+  grid tiles share; large surfaces are not kept. A fence event signals completion, so
+  threads wait without holding the device. After a lost device (a GPU reset, which a
+  hostile file might cause and which affects the whole desktop), the process decodes in
+  software from then on; `DllCanUnloadNow` releases the device before the DLL goes.
+- **Choice.** `HeifFile` asks for the GPU for pictures of 2 megapixels or more, and for
+  libde265 below that, where starting the GPU takes longer than decoding (embedded
+  thumbnails, small pictures). The registry value `HardwareDecoding` (DWORD) under
+  `HKLM\SOFTWARE\Parity\HEVC Extension` set to 0 turns GPU decoding off.
+- **Result.** The GPU's samples are identical to libde265's on all test pictures and the
+  sample photos (`DecodeBench`). On the Intel Iris Xe reference machine full decodes take
+  0.29 instead of 0.64 s for 37-megapixel single pictures, 0.25 instead of 0.43 s for a
+  31-megapixel grid of 128 tiles, and 0.11 instead of 0.14 s for 12-megapixel iPhone
+  photos. The rest of the time is libheif's YCbCr-to-RGB conversion, which both paths share.
 
 ## Registration
 

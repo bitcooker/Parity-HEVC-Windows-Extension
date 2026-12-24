@@ -55,7 +55,12 @@ Consequences for the plan:
   channel.
 - **Depth maps, gain maps and portrait mattes** are not exposed.
 - **Live Photos and Motion Photos** show the still picture only.
-- **CPU decoding until phase 6.** GPU decoding is optional and comes late.
+- **GPU decoding** covers 4:2:0 pictures with 8 or 10 bits, which is what phones and
+  cameras write. 4:4:4, 4:2:2, alpha planes, range extensions and pictures below 2
+  megapixels are decoded on the CPU. A hostile file reaches the GPU's decoder only after
+  its parameter sets pass validation, but the slice data itself is the GPU driver's to
+  handle; set `HardwareDecoding` to 0 (see [architecture.md](architecture.md)) to keep
+  everything on the CPU.
 - **Not distributable.** See [legal.md](legal.md).
 
 

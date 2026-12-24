@@ -34,6 +34,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="ColorConversionTests.cpp" />
+    <ClCompile Include="HardwareDecodingTests.cpp" />
     <ClCompile Include="HeifFileTests.cpp" />
     <ClCompile Include="HeifLibraryTests.cpp" />
     <ClCompile Include="Main.cpp" />
