@@ -133,7 +133,8 @@ foreach ($name in $selected) {
         '-rss_limit_mb=4096',
         '-max_len=1048576',
         '-print_final_stats=1',
-        "`"-artifact_prefix=$crashes\`""
+        # The prefix ends in a backslash: doubled, so that it does not escape the closing quote.
+        "`"-artifact_prefix=$crashes\\`""
     )
     if ($name -eq 'FuzzHeifFile') { $arguments += "`"-dict=$(Join-Path $repoRoot 'tests\Fuzz\heif.dict')`"" }
 
@@ -182,7 +183,12 @@ foreach ($name in $selected) {
         $processes | ForEach-Object { [void]$_.WaitForExit(30000) }
     }
     Write-Host ("  {0}: {1:hh\:mm} fuzzed, final coverage {2}" -f $name, ((Get-Date) - $started), (Get-Coverage $logs))
-    $found += @(Get-ChildItem $crashes -File | Where-Object Name -NotLike 'fuzz-*').Count
+    $artifacts = @(Get-ChildItem $crashes -File | Where-Object Name -NotLike 'fuzz-*').Count
+    $found += $artifacts
+    if ($artifacts -eq 0 -and (Get-Coverage $logs) -eq 0) {
+        # No coverage and no finding: the fuzzer did not run (bad arguments, missing runtime).
+        throw "$name did not start fuzzing. Its log:`n$((Get-Content $logs[0] -Tail 5) -join "`n")"
+    }
 }
 if ($found -gt 0) {
     throw "$found crash, leak or timeout file(s) in fuzz\crashes. Reproduce with tools/Fuzz.ps1 -Reproduce <file>."
