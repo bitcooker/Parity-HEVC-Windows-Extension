@@ -20,7 +20,7 @@ HLG, tone-mapped to SDR), further pictures as frames; ICC and nclx colour handli
 pictures are decoded on the GPU (Direct3D 11 Video), with libde265 as the fallback. It
 exposes EXIF and XMP metadata for Explorer's Details columns,
 and serves thumbnails from the embedded HEIF thumbnail or a scaled decode. The Photos
-app uses it. `ParityHevc.dll`, a Media Foundation HEVC decoder, lets video players and Paint (through Microsoft's HEIF decoder) decode HEVC too.
+app uses it. `ParityHevc.dll`, a Media Foundation HEVC decoder, lets video players and Paint (through Microsoft's HEIF decoder) decode HEVC too; its HEVC encoder (x265) lets Photos, Paint and Photo Viewer save HEIC.
 Explorer's context menu gets "Rotate right (lossless)" and "Rotate left (lossless)"
 (`ParityRotate.exe`), which change only the HEIF rotation property, not the picture data.
 [docs/plan.md](docs/plan.md) lists the phases and the check that closes each one;
@@ -56,7 +56,7 @@ no separate shell extension. Details: [docs/architecture.md](docs/architecture.m
 ```
 src/Common/          shared code: HEIF reading, colour, pixel conversion, logging
 src/WicCodec/        ParityHeif.dll: WIC decoder, frame, metadata reader, registration
-src/HevcDecoderMft/  ParityHevc.dll: HEVC video decoder for Media Foundation
+src/HevcDecoderMft/  ParityHevc.dll: HEVC video decoder and encoder for Media Foundation
 src/RotateTool/      ParityRotate.exe: lossless rotation, run from Explorer's context menu
 tests/UnitTests/     GoogleTest unit tests for src/Common and the codec classes
 tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the shell

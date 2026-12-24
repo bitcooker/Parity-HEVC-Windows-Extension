@@ -8,7 +8,7 @@
     Calls DllUnregisterServer through regsvr32, which removes the extension's own registry entries and
     restores the shell entries it replaced (saved under HKLM\SOFTWARE\Parity\HEVC Extension). If the
     DLL is missing, the same is done directly. ParityHevc.dll's unregistration removes the Media
-    Foundation decoder and restores the user's preferred HEVC decoders. Files still loaded by a running
+    Foundation decoder and encoder and restores the user's preferred HEVC decoders and encoders. Files still loaded by a running
     process are deleted at the next restart.
 
 .EXAMPLE
@@ -32,30 +32,37 @@ if (Test-Path $videoDll) {
     }
 }
 else {
-    # The same steps as ParityHevc.dll's DllUnregisterServer.
-    $videoClsid = '{8E3A6C19-4D27-4B5E-9F08-2C71D4A6B953}'
+    # The same steps as ParityHevc.dll's DllUnregisterServer, for its decoder and its encoder.
     $transforms = 'HKLM:\SOFTWARE\Classes\MediaFoundation\Transforms'
-    foreach ($key in "$transforms\$($videoClsid.Trim('{}'))",
-                     "$transforms\Categories\d6c02d4b-6833-45b4-971a-05a4b04bab91\$($videoClsid.Trim('{}'))",
-                     "HKLM:\SOFTWARE\Classes\CLSID\$videoClsid") {
-        if (Test-Path $key) {
-            Remove-Item $key -Recurse -Force
-        }
-    }
-    $preferred = 'HKCU:\Software\Classes\MediaFoundation\Transforms\Preferred'
-    $saved = 'HKCU:\Software\Parity\HEVC Extension\PreferredReplaced'
-    foreach ($subtype in '{43564548-0000-0010-8000-00AA00389B71}', '{46435648-0000-0010-8000-00AA00389B71}') {
-        $current = (Get-ItemProperty $preferred -Name $subtype -ErrorAction SilentlyContinue).$subtype
-        if ($current -eq $videoClsid) {
-            $previous = (Get-ItemProperty $saved -Name $subtype -ErrorAction SilentlyContinue).$subtype
-            if ($previous) {
-                Set-ItemProperty $preferred -Name $subtype -Value $previous
-            }
-            else {
-                Remove-ItemProperty $preferred -Name $subtype
+    $userTransforms = 'HKCU:\Software\Classes\MediaFoundation\Transforms'
+    $classes = @(
+        @{ Clsid = '{8E3A6C19-4D27-4B5E-9F08-2C71D4A6B953}'; Category = 'd6c02d4b-6833-45b4-971a-05a4b04bab91'
+           Preferred = "$userTransforms\Preferred"; Saved = 'HKCU:\Software\Parity\HEVC Extension\PreferredReplaced' },
+        @{ Clsid = '{7779CDE9-0ADE-409E-84D4-3FBE599EFE46}'; Category = 'f79eac7d-e545-4387-bdee-d647d7bde42a'
+           Preferred = "$userTransforms\PreferredByOutputType"
+           Saved = 'HKCU:\Software\Parity\HEVC Extension\PreferredByOutputTypeReplaced' }
+    )
+    foreach ($class in $classes) {
+        $id = $class.Clsid.Trim('{}')
+        foreach ($key in "$transforms\$id", "$transforms\Categories\$($class.Category)\$id",
+                         "HKLM:\SOFTWARE\Classes\CLSID\$($class.Clsid)") {
+            if (Test-Path $key) {
+                Remove-Item $key -Recurse -Force
             }
         }
-        Remove-ItemProperty $saved -Name $subtype -ErrorAction SilentlyContinue
+        foreach ($subtype in '{43564548-0000-0010-8000-00AA00389B71}', '{46435648-0000-0010-8000-00AA00389B71}') {
+            $current = (Get-ItemProperty $class.Preferred -Name $subtype -ErrorAction SilentlyContinue).$subtype
+            if ($current -eq $class.Clsid) {
+                $previous = (Get-ItemProperty $class.Saved -Name $subtype -ErrorAction SilentlyContinue).$subtype
+                if ($previous) {
+                    Set-ItemProperty $class.Preferred -Name $subtype -Value $previous
+                }
+                else {
+                    Remove-ItemProperty $class.Preferred -Name $subtype
+                }
+            }
+            Remove-ItemProperty $class.Saved -Name $subtype -ErrorAction SilentlyContinue
+        }
     }
 }
 

@@ -160,3 +160,11 @@ because Windows' built-in HEIF encoder needs an HEVC encoder.
   decoder, libheif and on an iPhone; rotating in Photo Viewer saves; quality at default
   settings is visually lossless (PSNR against the source above 40 dB); EXIF survives; a
   12-megapixel save takes under 3 s.
+- **Status.** Built: the x265 encoder in `ParityHevc.dll`, registered as the user's
+  preferred HEVC encoder, and `HeifEncodeCheck`, which saves through Windows' HEIF
+  encoder like the apps (with `--hook`, before installation). Through Windows' HEIF
+  encoder at its default setting: 12-megapixel photos in about 1 s at 47 to 48 dB, 32 to
+  37 megapixels in 2.5 to 4 s at 45 dB, all decoded by libheif. Findings in
+  [limitations.md](limitations.md): 512 x 512 tiles on six encoders at once, and BT.709
+  conversion under a BT.601 label. Open: after installation, saving from Photos, Paint
+  and Photo Viewer; EXIF; an iPhone.

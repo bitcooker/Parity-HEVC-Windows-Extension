@@ -18,7 +18,12 @@ namespace parity::mft
         constexpr wchar_t kPreferredKey[] = L"Software\\Classes\\MediaFoundation\\Transforms\\Preferred";
         constexpr wchar_t kSavedKey[] = L"Software\\Parity\\HEVC Extension\\PreferredReplaced";
 
-        // The subtypes Microsoft's HEIF decoder enumerates decoders for.
+        constexpr wchar_t kEncoderClassKey[] = L"SOFTWARE\\Classes\\CLSID\\{7779CDE9-0ADE-409E-84D4-3FBE599EFE46}";
+        constexpr wchar_t kPreferredEncoderKey[] =
+            L"Software\\Classes\\MediaFoundation\\Transforms\\PreferredByOutputType";
+        constexpr wchar_t kSavedEncoderKey[] = L"Software\\Parity\\HEVC Extension\\PreferredByOutputTypeReplaced";
+
+        // The subtypes Microsoft's HEIF decoder enumerates decoders for, and its encoder encoders.
         const std::array<GUID, 2> kPreferredSubtypes{MFVideoFormat_HEVC, MFVideoFormat_HVCF};
 
         std::wstring GuidText(const GUID& guid)
@@ -73,15 +78,61 @@ namespace parity::mft
                 path.resize(path.find_last_of(L'\\'));
             }
         }
+
+        void RegisterClass(const wchar_t* classKey, const wchar_t* name, const std::wstring& modulePath)
+        {
+            SetString(HKEY_LOCAL_MACHINE, classKey, nullptr, name);
+            const std::wstring server = std::wstring(classKey) + L"\\InprocServer32";
+            SetString(HKEY_LOCAL_MACHINE, server, nullptr, modulePath);
+            SetString(HKEY_LOCAL_MACHINE, server, L"ThreadingModel", L"Both");
+        }
+
+        // Makes 'clsid' the user's preferred transform for the HEVC subtypes under 'preferredKey', saving
+        // values of other transforms it replaces under 'savedKey'.
+        void SetPreferred(const wchar_t* preferredKey, const wchar_t* savedKey, const wchar_t* clsid)
+        {
+            for (const GUID& subtype : kPreferredSubtypes)
+            {
+                const std::wstring name = GuidText(subtype);
+                const std::wstring previous = GetString(HKEY_CURRENT_USER, preferredKey, name.c_str());
+                if (!previous.empty() && _wcsicmp(previous.c_str(), clsid) != 0)
+                {
+                    SetString(HKEY_CURRENT_USER, savedKey, name.c_str(), previous);
+                }
+                SetString(HKEY_CURRENT_USER, preferredKey, name.c_str(), clsid);
+            }
+        }
+
+        // Undoes SetPreferred where the values still name 'clsid'.
+        void RestorePreferred(const wchar_t* preferredKey, const wchar_t* savedKey, const wchar_t* clsid)
+        {
+            for (const GUID& subtype : kPreferredSubtypes)
+            {
+                const std::wstring name = GuidText(subtype);
+                const std::wstring current = GetString(HKEY_CURRENT_USER, preferredKey, name.c_str());
+                if (_wcsicmp(current.c_str(), clsid) == 0)
+                {
+                    const std::wstring saved = GetString(HKEY_CURRENT_USER, savedKey, name.c_str());
+                    if (saved.empty())
+                    {
+                        DeleteValue(HKEY_CURRENT_USER, preferredKey, name.c_str());
+                    }
+                    else
+                    {
+                        SetString(HKEY_CURRENT_USER, preferredKey, name.c_str(), saved);
+                    }
+                }
+                DeleteValue(HKEY_CURRENT_USER, savedKey, name.c_str());
+            }
+            DeleteIfEmpty(HKEY_CURRENT_USER, preferredKey, L"Software\\Classes");
+            DeleteIfEmpty(HKEY_CURRENT_USER, savedKey, L"Software");
+        }
     }
 
     HRESULT RegisterDecoder(const std::wstring& modulePath) noexcept
     try
     {
-        SetString(HKEY_LOCAL_MACHINE, kClassKey, nullptr, kDecoderName);
-        const std::wstring server = std::wstring(kClassKey) + L"\\InprocServer32";
-        SetString(HKEY_LOCAL_MACHINE, server, nullptr, modulePath);
-        SetString(HKEY_LOCAL_MACHINE, server, L"ThreadingModel", L"Both");
+        RegisterClass(kClassKey, kDecoderName, modulePath);
 
         // MFTRegister, not hand-written keys: Media Foundation leaves out decoders whose registration
         // differs from what it writes (an explicit MFTFlags value of 0, for example).
@@ -98,16 +149,7 @@ namespace parity::mft
                                      const_cast<LPWSTR>(kDecoderName), 0, ARRAYSIZE(inputs), inputs,
                                      ARRAYSIZE(outputs), outputs, nullptr));
 
-        for (const GUID& subtype : kPreferredSubtypes)
-        {
-            const std::wstring name = GuidText(subtype);
-            const std::wstring previous = GetString(HKEY_CURRENT_USER, kPreferredKey, name.c_str());
-            if (!previous.empty() && _wcsicmp(previous.c_str(), kDecoderClsid) != 0)
-            {
-                SetString(HKEY_CURRENT_USER, kSavedKey, name.c_str(), previous);
-            }
-            SetString(HKEY_CURRENT_USER, kPreferredKey, name.c_str(), kDecoderClsid);
-        }
+        SetPreferred(kPreferredKey, kSavedKey, kDecoderClsid);
         return S_OK;
     }
     CATCH_RETURN();
@@ -118,27 +160,42 @@ namespace parity::mft
         const HRESULT unregistered = MFTUnregister(CLSID_ParityHevcDecoder);
         const LSTATUS deleted = RegDeleteTreeW(HKEY_LOCAL_MACHINE, kClassKey);
 
-        for (const GUID& subtype : kPreferredSubtypes)
-        {
-            const std::wstring name = GuidText(subtype);
-            const std::wstring current = GetString(HKEY_CURRENT_USER, kPreferredKey, name.c_str());
-            if (_wcsicmp(current.c_str(), kDecoderClsid) == 0)
-            {
-                const std::wstring saved = GetString(HKEY_CURRENT_USER, kSavedKey, name.c_str());
-                if (saved.empty())
-                {
-                    DeleteValue(HKEY_CURRENT_USER, kPreferredKey, name.c_str());
-                }
-                else
-                {
-                    SetString(HKEY_CURRENT_USER, kPreferredKey, name.c_str(), saved);
-                }
-            }
-            DeleteValue(HKEY_CURRENT_USER, kSavedKey, name.c_str());
-        }
-        DeleteIfEmpty(HKEY_CURRENT_USER, kPreferredKey, L"Software\\Classes");
-        DeleteIfEmpty(HKEY_CURRENT_USER, kSavedKey, L"Software");
+        RestorePreferred(kPreferredKey, kSavedKey, kDecoderClsid);
 
+        RETURN_IF_FAILED_EXPECTED(unregistered == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? S_OK : unregistered);
+        RETURN_IF_WIN32_ERROR(deleted == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : deleted);
+        return S_OK;
+    }
+    CATCH_RETURN();
+
+    HRESULT RegisterEncoder(const std::wstring& modulePath) noexcept
+    try
+    {
+        RegisterClass(kEncoderClassKey, kEncoderName, modulePath);
+        MFT_REGISTER_TYPE_INFO inputs[] = {
+            {MFMediaType_Video, MFVideoFormat_NV12},
+            {MFMediaType_Video, MFVideoFormat_I420},
+            {MFMediaType_Video, MFVideoFormat_IYUV},
+            {MFMediaType_Video, MFVideoFormat_YV12},
+        };
+        MFT_REGISTER_TYPE_INFO outputs[] = {
+            {MFMediaType_Video, MFVideoFormat_HEVC},
+            {MFMediaType_Video, MFVideoFormat_HVCF},
+        };
+        RETURN_IF_FAILED(MFTRegister(CLSID_ParityHevcEncoder, MFT_CATEGORY_VIDEO_ENCODER,
+                                     const_cast<LPWSTR>(kEncoderName), 0, ARRAYSIZE(inputs), inputs,
+                                     ARRAYSIZE(outputs), outputs, nullptr));
+        SetPreferred(kPreferredEncoderKey, kSavedEncoderKey, kEncoderClsid);
+        return S_OK;
+    }
+    CATCH_RETURN();
+
+    HRESULT UnregisterEncoder() noexcept
+    try
+    {
+        const HRESULT unregistered = MFTUnregister(CLSID_ParityHevcEncoder);
+        const LSTATUS deleted = RegDeleteTreeW(HKEY_LOCAL_MACHINE, kEncoderClassKey);
+        RestorePreferred(kPreferredEncoderKey, kSavedEncoderKey, kEncoderClsid);
         RETURN_IF_FAILED_EXPECTED(unregistered == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? S_OK : unregistered);
         RETURN_IF_WIN32_ERROR(deleted == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : deleted);
         return S_OK;

@@ -58,6 +58,24 @@ Microsoft's HEIF decoder:
 - Microsoft's HEIF decoder passes the parameter sets in `MF_MT_MPEG_SEQUENCE_HEADER`
   (Annex B), one sample per tile with start codes, then drains.
 
+## How Windows' HEIF encoder uses an HEVC encoder (phase 10)
+
+Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
+
+- It enumerates `MFT_CATEGORY_VIDEO_ENCODER` with `MFT_ENUM_FLAG_SYNCMFT |
+  MFT_ENUM_FLAG_SORTANDFILTER_APPROVED_ONLY` for output `HEVC` (and `HVCF`); the encoder
+  is preferred for the user under `HKCU\...\Transforms\PreferredByOutputType`, as the
+  decoder is under `Preferred`.
+- It splits the picture into 512 x 512 tiles (smaller pictures are one tile) and encodes
+  them on six encoder instances at once: NV12, full range, row pitch possibly wider than
+  the picture. Each encoder therefore runs x265 on the calling thread, with its fastest
+  preset.
+- Settings through `ICodecAPI`: GOP size 1, rate control "quality" and a constant QP
+  derived from the WIC `ImageQuality` option (15 by default, 5 at 1.0, 25 at 0.5).
+- Its input type says BT.601, but it converts RGB with BT.709 coefficients: decoded as
+  BT.601 the result had 38 dB PSNR, as BT.709 51 dB. The encoder signals BT.709 for
+  full-range input. It writes no `colr` box, so decoders take colour from the HEVC VUI.
+
 ## Known limitations
 
 - **Paint and Microsoft's HEIF decoder work only for the user who installed the
@@ -71,11 +89,12 @@ Microsoft's HEIF decoder:
   tiles to the video decoder one at a time, so a 12-megapixel iPhone photo takes about
   2 s in Paint against 0.1 s through our WIC decoder. Using the GPU for those single
   intra tiles would help.
-- **Read-only until phases 9 and 10.** No HEIC encoding through WIC yet; Parity
-  converts. The Photos app's "Save as" HEIC writes an empty (0-byte) file without an
-  error message: Windows' built-in HEIF encoder needs Microsoft's HEVC encoder (phase
-  10). Viewers cannot save a rotation either: Photo Viewer reports that the rotation
-  could not be saved, and the file is left unchanged (phase 9).
+- **Saving HEIC from Windows apps re-encodes the picture** (Photos and Paint "Save as",
+  rotating in Photos and Photo Viewer): Windows' HEIF encoder decodes, converts and
+  encodes again through our x265 encoder (phase 10), losing a little quality each time
+  (about 47 dB PSNR at the default setting). Lossless rotation is the Explorer command
+  (phase 9). Like decoding in Paint, saving works only for the user who installed the
+  extension (per-user preferred encoder).
 - **x64 only.** 32-bit programs and ARM64 Windows are not served.
 - **HEVC only.** AVIF and other HEIF codecs are not included (Windows' AV1 extension
   handles AVIF).

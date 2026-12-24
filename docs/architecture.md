@@ -194,6 +194,32 @@ with libde265 (`hevc::StreamDecoder` in Common), with references and B-frame reo
   Microsoft's HEIF decoder use it (see [limitations.md](limitations.md)). Replaced
   preferences are saved and restored on unregistration.
 
+## Video encoder (ParityHevc.dll)
+
+A synchronous Media Foundation transform (`src/HevcDecoderMft/HevcEncoder`) that encodes
+HEVC with x265, written for Windows' HEIF encoder (see [limitations.md](limitations.md)
+for how that encoder drives it).
+
+- **Input:** 8-bit NV12, I420/IYUV or YV12 in system memory, even sizes up to 16384; row
+  pitch from `IMF2DBuffer2::Lock2DSize`, `IMF2DBuffer` or `MF_MT_DEFAULT_STRIDE`.
+- **Output:** Annex B with the parameter sets before every picture (and in
+  `MF_MT_MPEG_SEQUENCE_HEADER`), Main profile, every picture intra-coded and output at
+  once (no reordering, no latency); the encoder allocates its samples.
+- **Settings** (`ICodecAPI`): `AVEncVideoEncodeQP` (constant QP), otherwise
+  `AVEncCommonQuality` (0 to 100, mapped to x265's CRF), `AVEncCommonQualityVsSpeed`.
+  Pictures up to 1 megapixel, such as the HEIF encoder's tiles, use the "ultrafast"
+  preset on the calling thread; larger ones "fast" or "medium" with x265's thread pool.
+- **Colour:** full range and matrix in the VUI; full-range input is signalled BT.709,
+  which is what Windows' HEIF encoder really converts with.
+- **Registration:** `MFTRegister` for the video encoder category, and the registering
+  user's preferred encoder for output `HEVC` and `HVCF` (`PreferredByOutputType`, HKCU),
+  which makes Windows' HEIF encoder use it. Replaced values are restored on
+  unregistration.
+
+`tests/Tools/HeifEncodeCheck` saves pictures through Windows' HEIF encoder as the apps do
+and compares libheif's decode with the source; `--hook ParityHevc.dll` hands it the
+encoder of a build without installing it.
+
 ## Lossless rotation (ParityRotate.exe)
 
 Rotation edits metadata only: `RotateLossless` (`src/Common/HeifRotate`) rewrites the

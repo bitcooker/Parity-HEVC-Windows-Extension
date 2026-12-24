@@ -39,6 +39,7 @@
     <ClCompile Include="HeifLibraryTests.cpp" />
     <ClCompile Include="HeifRotateTests.cpp" />
     <ClCompile Include="HevcDecoderTests.cpp" />
+    <ClCompile Include="HevcEncoderTests.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="MetadataTests.cpp" />
     <ClCompile Include="ParallelTests.cpp" />

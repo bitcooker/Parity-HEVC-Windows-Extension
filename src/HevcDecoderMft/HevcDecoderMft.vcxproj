@@ -42,12 +42,14 @@
   <ItemGroup>
     <ClInclude Include="Guids.h" />
     <ClInclude Include="HevcDecoder.h" />
+    <ClInclude Include="HevcEncoder.h" />
     <ClInclude Include="Registration.h" />
     <ClInclude Include="Version.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="DllMain.cpp" />
     <ClCompile Include="HevcDecoder.cpp" />
+    <ClCompile Include="HevcEncoder.cpp" />
     <ClCompile Include="Registration.cpp" />
   </ItemGroup>
   <ItemGroup>

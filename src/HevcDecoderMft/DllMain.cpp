@@ -9,6 +9,7 @@
 
 #include "Common/Tracing.h"
 #include "HevcDecoder.h"
+#include "HevcEncoder.h"
 #include "Registration.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -16,8 +17,10 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 using Microsoft::WRL::InProc;
 using Microsoft::WRL::Module;
 using parity::mft::HevcDecoder;
+using parity::mft::HevcEncoder;
 
 CoCreatableClass(HevcDecoder);
+CoCreatableClass(HevcEncoder);
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void* reserved)
 {
@@ -47,11 +50,14 @@ STDAPI DllRegisterServer()
 try
 {
     const auto modulePath = wil::GetModuleFileNameW<std::wstring>(reinterpret_cast<HMODULE>(&__ImageBase));
-    return parity::mft::RegisterDecoder(modulePath);
+    RETURN_IF_FAILED(parity::mft::RegisterDecoder(modulePath));
+    return parity::mft::RegisterEncoder(modulePath);
 }
 CATCH_RETURN();
 
 STDAPI DllUnregisterServer()
 {
-    return parity::mft::UnregisterDecoder();
+    const HRESULT encoder = parity::mft::UnregisterEncoder();
+    const HRESULT decoder = parity::mft::UnregisterDecoder();
+    return FAILED(decoder) ? decoder : encoder;
 }

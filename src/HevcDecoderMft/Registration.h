@@ -13,4 +13,10 @@ namespace parity::mft
 
     // Undoes RegisterDecoder, restoring the user's previous preferred decoders where they are still ours.
     HRESULT UnregisterDecoder() noexcept;
+
+    // Registers the encoder machine-wide (COM class and Media Foundation encoder, HKLM) and makes it the
+    // registering user's preferred encoder for HEVC output (HKCU), which Windows' HEIF encoder needs.
+    HRESULT RegisterEncoder(const std::wstring& modulePath) noexcept;
+
+    HRESULT UnregisterEncoder() noexcept;
 }
