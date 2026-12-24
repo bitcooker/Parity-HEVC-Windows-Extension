@@ -49,3 +49,16 @@ WiX Toolset 5 comes from NuGet; `tools/Build-Installer.ps1` installs the .NET SD
 for the current user when it is missing. The version is `src\WicCodec\Version.h`.
 `Directory.Build.props` and `Directory.Build.targets` here keep the repository's C++
 settings (vcpkg) away from the WiX projects.
+
+## GitHub workflow
+
+`.github/workflows/installer.yml` builds the setup on a GitHub Windows runner when started
+by hand (Actions > Installer > Run workflow, or `gh workflow run installer.yml`): it builds
+Release, runs the unit tests (the GPU tests skip themselves on the runner, and the Media
+Foundation tests are left out when the runner lacks Media Foundation), builds the setup
+and uploads it as the artifact `ParityHevcExtension-setup` (kept 30 days). Given a tag
+(`-f release_tag=v0.1.0`), it also creates a GitHub Release with the setup attached.
+vcpkg's binary cache is kept between runs, so only the first run builds the dependencies.
+
+The repository is private, so artifacts and releases are visible only to its owner and
+collaborators: the setup is not distributed ([docs/legal.md](../docs/legal.md)).

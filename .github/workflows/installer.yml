@@ -1,0 +1,98 @@
+# Builds the setup (out\installer\ParityHevcExtensionSetup.exe and ParityHevcExtension.msi) on a GitHub
+# Windows runner, runs the unit tests, and uploads the setup as an artifact. With a tag, it also creates a
+# GitHub Release with the setup attached.
+#
+# The repository is private: the setup contains an HEVC decoder and x265 (GPL), and is not distributed
+# (docs/legal.md). Artifacts and releases are visible only to people with access to the repository.
+name: Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Also create a GitHub Release with this tag, for example v0.1.0 (empty: artifact only)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      # vcpkg's binary cache, kept between runs by actions/cache: only changed ports are built again.
+      VCPKG_BINARY_SOURCES: 'clear;files,C:\vcpkg-cache,readwrite'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'triplets/**') }}
+          restore-keys: vcpkg-${{ runner.os }}-
+
+      - name: Prepare vcpkg
+        shell: pwsh
+        run: |
+          # The runner's vcpkg clone may predate the builtin-baseline of vcpkg.json.
+          New-Item -ItemType Directory C:\vcpkg-cache -Force | Out-Null
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          git -C $vcpkg fetch --quiet origin
+          git -C $vcpkg checkout --quiet origin/master
+          & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$vcpkg" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Build
+        shell: pwsh
+        run: tools/Build.ps1 -Configuration Release
+
+      # Saved even when the build fails afterwards, so that the dependencies are not built again.
+      - name: Save the vcpkg binary cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'triplets/**') }}
+
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          # Windows Server runners have no GPU (those tests skip themselves) and may lack Media Foundation,
+          # which ParityHevc.dll's tests need.
+          $filter = '*'
+          if (-not (Test-Path "$env:SystemRoot\System32\mfplat.dll")) {
+            Write-Warning 'Media Foundation is not installed on this runner; skipping the HEVC transform tests.'
+            $filter = '-HevcDecoderMft.*:HevcEncoderMft.*'
+          }
+          out\bin\x64\Release\UnitTests.exe --gtest_brief=1 "--gtest_filter=$filter"
+          if ($LASTEXITCODE -ne 0) { throw "Unit tests failed with exit code $LASTEXITCODE." }
+
+      - name: Build the installer
+        shell: pwsh
+        run: tools/Build-Installer.ps1 -NoBuild
+
+      - name: Upload the setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: ParityHevcExtension-setup
+          path: |
+            out/installer/ParityHevcExtensionSetup.exe
+            out/installer/ParityHevcExtension.msi
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Create the release
+        if: inputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release create $env:TAG out/installer/ParityHevcExtensionSetup.exe out/installer/ParityHevcExtension.msi `
+            --target $env:GITHUB_SHA --title "Parity HEVC Extension $env:TAG" `
+            --notes "Setup built from $env:GITHUB_SHA. Run ParityHevcExtensionSetup.exe as administrator; see installer/README.md."
