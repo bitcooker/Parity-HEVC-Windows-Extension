@@ -38,13 +38,12 @@ Behaviour worth knowing:
 
 ## Findings
 
-- **Phase 2, decoder choice.** With our decoder registered per user (not yet in HKLM),
-  WIC still chose the CopyTrans HEIC decoder for every test file, and CopyTrans failed
-  on all small ones (`E_FAIL`). Both decoders have the default `ArbitrationPriority`
-  of 0, the highest; a lower value wins and 0 is the minimum, so our registration cannot
-  outrank CopyTrans by that value. While CopyTrans is installed, Paint and Photo Viewer
-  may therefore use it instead of ours. To be confirmed with the HKLM installation and
-  investigated in phase 4.
+- **Phase 2, decoder choice.** With our decoder installed (HKLM), WIC still chose the
+  CopyTrans HEIC decoder for every test file, and CopyTrans failed on all small ones
+  (`E_FAIL`). Both decoders have the default `ArbitrationPriority` of 0, the highest; a
+  lower value wins and 0 is the minimum, so our registration cannot outrank CopyTrans by
+  that value. While CopyTrans is installed, Paint and Photo Viewer therefore use it
+  instead of ours. To be investigated in phase 4.
 
 ## Risks
 
