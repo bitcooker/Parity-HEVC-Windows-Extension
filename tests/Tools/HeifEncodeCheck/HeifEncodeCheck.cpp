@@ -1,7 +1,11 @@
 // HeifEncodeCheck: saves pictures as HEIC through Windows' HEIF encoder, the way Photos, Paint and Photo
 // Viewer do, then decodes the result with libheif and compares it with the source.
 //
-//   HeifEncodeCheck [--hook ParityHevc.dll] [--quality 0..1] [--out folder] picture...
+//   HeifEncodeCheck [--hook ParityHevc.dll] [--quality 0..1] [--out folder]
+//                   [--decoder parity|microsoft] [--copy block|query|leaves|winrt] picture...
+//
+// --decoder reads the source with that HEIF decoder; --copy copies its metadata to the saved file the way
+// WIC apps do, and the EXIF fields found in the result are printed.
 //
 // --hook hands Windows' HEIF encoder the HEVC encoder of the given ParityHevc.dll instead of the
 // installed ones, without installing anything: it registers the class for the current user for the
@@ -14,6 +18,7 @@
 #include <mftransform.h>
 #include <shlwapi.h>
 #include <wincodec.h>
+#include <wincodecsdk.h>
 #include <wrl/client.h>
 
 #include <chrono>
@@ -24,6 +29,12 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Graphics.Imaging.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Storage.h>
 
 #include "Common/HeifFile.h"
 #include "Common/Picture.h"
@@ -153,17 +164,39 @@ namespace
         std::vector<uint8_t> bgra;
     };
 
-    Bitmap DecodeWithWic(IWICImagingFactory* factory, const std::wstring& path)
+    // {01A2A678-39F4-7F68-BF75-934BA23ECA9E} and {E9A4A80A-44FE-4DE4-8971-7150B10A5199}.
+    constexpr CLSID kParityDecoder = {0x01a2a678, 0x39f4, 0x7f68, {0xbf, 0x75, 0x93, 0x4b, 0xa2, 0x3e, 0xca, 0x9e}};
+    constexpr CLSID kMicrosoftDecoder = {0xe9a4a80a, 0x44fe, 0x4de4, {0x89, 0x71, 0x71, 0x50, 0xb1, 0x0a, 0x51, 0x99}};
+
+    // Opens the first frame of 'path' with a given decoder (or whichever WIC picks when 'clsid' is null).
+    ComPtr<IWICBitmapFrameDecode> OpenFrame(IWICImagingFactory* factory, const std::wstring& path, const CLSID* clsid)
     {
         ComPtr<IWICBitmapDecoder> decoder;
-        Check(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
-                                                 &decoder),
-              "opening the source");
+        if (clsid == nullptr)
+        {
+            Check(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                     WICDecodeMetadataCacheOnDemand, &decoder),
+                  "opening the source");
+        }
+        else
+        {
+            ComPtr<IStream> stream;
+            Check(SHCreateStreamOnFileEx(path.c_str(), STGM_READ | STGM_SHARE_DENY_WRITE, 0, FALSE, nullptr, &stream),
+                  "opening the source");
+            Check(CoCreateInstance(*clsid, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&decoder)),
+                  "creating the chosen decoder");
+            Check(decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnDemand), "opening the source");
+        }
         ComPtr<IWICBitmapFrameDecode> frame;
         Check(decoder->GetFrame(0, &frame), "reading the source");
+        return frame;
+    }
+
+    Bitmap DecodeWithWic(IWICImagingFactory* factory, IWICBitmapFrameDecode* frame)
+    {
         ComPtr<IWICFormatConverter> converter;
         Check(factory->CreateFormatConverter(&converter), "CreateFormatConverter");
-        Check(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+        Check(converter->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                                     WICBitmapPaletteTypeCustom),
               "converting the source");
         Bitmap result;
@@ -175,8 +208,182 @@ namespace
         return result;
     }
 
+    enum class MetadataCopy
+    {
+        None,
+        Block,  // IWICMetadataBlockWriter::InitializeFromBlockReader, as WIC's own transcoding does
+        Query,  // every top-level item of the query reader set on the query writer
+        Leaves, // every single field, by its full path
+        WinRt,  // Windows.Graphics.Imaging: System.Photo properties read from the decoder, set on the encoder
+    };
+
+    // Saves through Windows.Graphics.Imaging, as WinRT apps do.
+    void SaveWithWinRt(const std::wstring& source, const std::wstring& output, const CLSID* decoderClsid)
+    {
+        using namespace winrt::Windows::Graphics::Imaging;
+        using namespace winrt::Windows::Storage;
+        auto input = StorageFile::GetFileFromPathAsync(source).get().OpenAsync(FileAccessMode::Read).get();
+        const BitmapDecoder decoder =
+            decoderClsid != nullptr ? BitmapDecoder::CreateAsync(winrt::guid(*decoderClsid), input).get()
+                                    : BitmapDecoder::CreateAsync(input).get();
+        const auto folder = StorageFolder::GetFolderFromPathAsync(std::filesystem::path(output).parent_path().wstring()).get();
+        const auto file = folder.CreateFileAsync(std::filesystem::path(output).filename().wstring(),
+                                                 CreationCollisionOption::ReplaceExisting)
+                              .get();
+        auto stream = file.OpenAsync(FileAccessMode::ReadWrite).get();
+        {
+            const BitmapEncoder encoder = BitmapEncoder::CreateAsync(BitmapEncoder::HeifEncoderId(), stream).get();
+            encoder.SetSoftwareBitmap(decoder.GetSoftwareBitmapAsync().get());
+            std::vector<winrt::hstring> names{L"System.Photo.DateTaken",     L"System.Photo.CameraManufacturer",
+                                              L"System.Photo.CameraModel",   L"System.Photo.FNumber",
+                                              L"System.Photo.ExposureTime",  L"System.Photo.ISOSpeed",
+                                              L"System.Photo.FocalLength",   L"System.GPS.Latitude",
+                                              L"System.GPS.LatitudeRef",     L"System.GPS.Longitude",
+                                              L"System.GPS.LongitudeRef"};
+            const auto found =
+                decoder.BitmapProperties().GetPropertiesAsync(winrt::single_threaded_vector(std::move(names))).get();
+            BitmapPropertySet set;
+            for (const auto& item : found)
+            {
+                if (item.Value().Type() != winrt::Windows::Foundation::PropertyType::Empty)
+                {
+                    set.Insert(item.Key(), item.Value());
+                }
+            }
+            printf("  read %u of 11 properties from the decoder\n", set.Size());
+            encoder.BitmapProperties().SetPropertiesAsync(set).get();
+            encoder.FlushAsync().get();
+        }
+        stream.Close();
+    }
+
+    // Sets every leaf below 'reader' on 'writer' under its full path; returns how many were taken.
+    int CopyLeaves(IWICMetadataQueryReader* reader, IWICMetadataQueryWriter* writer, const std::wstring& prefix,
+                   int& refused)
+    {
+        int copied = 0;
+        ComPtr<IEnumString> names;
+        if (FAILED(reader->GetEnumerator(&names)))
+        {
+            return 0;
+        }
+        LPOLESTR name = nullptr;
+        while (names->Next(1, &name, nullptr) == S_OK)
+        {
+            const std::wstring relative = name;
+            CoTaskMemFree(name);
+            const std::wstring path = prefix + relative;
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            if (FAILED(reader->GetMetadataByName(relative.c_str(), &value)))
+            {
+                continue;
+            }
+            ComPtr<IWICMetadataQueryReader> nested;
+            if (value.vt == VT_UNKNOWN && value.punkVal != nullptr &&
+                SUCCEEDED(value.punkVal->QueryInterface(IID_PPV_ARGS(&nested))))
+            {
+                copied += CopyLeaves(nested.Get(), writer, path, refused);
+            }
+            else if (SUCCEEDED(writer->SetMetadataByName(path.c_str(), &value)))
+            {
+                ++copied;
+            }
+            else
+            {
+                ++refused;
+            }
+            PropVariantClear(&value);
+        }
+        return copied;
+    }
+    void CopyMetadata(IWICBitmapFrameDecode* from, IWICBitmapFrameEncode* to, MetadataCopy copy)
+    {
+        if (copy == MetadataCopy::Block)
+        {
+            ComPtr<IWICMetadataBlockReader> reader;
+            ComPtr<IWICMetadataBlockWriter> writer;
+            Check(from->QueryInterface(IID_PPV_ARGS(&reader)), "the decoder's IWICMetadataBlockReader");
+            Check(to->QueryInterface(IID_PPV_ARGS(&writer)), "the encoder's IWICMetadataBlockWriter");
+            Check(writer->InitializeFromBlockReader(reader.Get()), "InitializeFromBlockReader");
+        }
+        else if (copy == MetadataCopy::Leaves)
+        {
+            ComPtr<IWICMetadataQueryReader> reader;
+            ComPtr<IWICMetadataQueryWriter> writer;
+            Check(from->GetMetadataQueryReader(&reader), "the decoder's query reader");
+            Check(to->GetMetadataQueryWriter(&writer), "the encoder's query writer");
+            int refused = 0;
+            const int copied = CopyLeaves(reader.Get(), writer.Get(), L"", refused);
+            printf("  copied %d field(s), %d refused\n", copied, refused);
+        }
+        else if (copy == MetadataCopy::Query)
+        {
+            ComPtr<IWICMetadataQueryReader> reader;
+            ComPtr<IWICMetadataQueryWriter> writer;
+            Check(from->GetMetadataQueryReader(&reader), "the decoder's query reader");
+            Check(to->GetMetadataQueryWriter(&writer), "the encoder's query writer");
+            ComPtr<IEnumString> names;
+            Check(reader->GetEnumerator(&names), "enumerating metadata");
+            LPOLESTR name = nullptr;
+            while (names->Next(1, &name, nullptr) == S_OK)
+            {
+                PROPVARIANT value;
+                PropVariantInit(&value);
+                if (SUCCEEDED(reader->GetMetadataByName(name, &value)))
+                {
+                    const HRESULT hr = writer->SetMetadataByName(name, &value);
+                    printf("  copy %ls: 0x%08lX\n", name, static_cast<unsigned long>(hr));
+                }
+                PropVariantClear(&value);
+                CoTaskMemFree(name);
+            }
+        }
+    }
+
+    // A few EXIF fields of the saved file, read through the Parity decoder.
+    void PrintExif(const std::wstring& path)
+    {
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IStream> stream;
+        Check(SHCreateStreamOnFileEx(path.c_str(), STGM_READ | STGM_SHARE_DENY_WRITE, 0, FALSE, nullptr, &stream),
+              "opening the output");
+        Check(CoCreateInstance(kParityDecoder, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&decoder)),
+              "creating the Parity decoder");
+        Check(decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnDemand), "opening the output");
+        ComPtr<IWICBitmapFrameDecode> frame;
+        Check(decoder->GetFrame(0, &frame), "reading the output");
+        ComPtr<IWICMetadataQueryReader> reader;
+        Check(frame->GetMetadataQueryReader(&reader), "the output's query reader");
+        printf("  EXIF:");
+        for (const wchar_t* name : {L"/ifd/{ushort=271}", L"/ifd/{ushort=272}", L"/ifd/{ushort=34665}/{ushort=36867}",
+                                    L"/ifd/{ushort=34853}/{ushort=2}", L"/xmp"})
+        {
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            if (SUCCEEDED(reader->GetMetadataByName(name, &value)))
+            {
+                if (value.vt == VT_LPSTR)
+                {
+                    printf(" %ls=\"%s\"", name, value.pszVal);
+                }
+                else
+                {
+                    printf(" %ls=(vt %u)", name, value.vt);
+                }
+            }
+            else
+            {
+                printf(" %ls=-", name);
+            }
+            PropVariantClear(&value);
+        }
+        printf("\n");
+    }
+
     // Writes 'source' as HEIC to 'path' through WIC's HEIF encoder; returns the time it took.
-    double EncodeWithWic(IWICImagingFactory* factory, const Bitmap& source, const std::wstring& path, float quality)
+    double EncodeWithWic(IWICImagingFactory* factory, const Bitmap& source, const std::wstring& path, float quality,
+                         IWICBitmapFrameDecode* metadataSource, MetadataCopy copy)
     {
         ComPtr<IWICBitmap> bitmap;
         Check(factory->CreateBitmapFromMemory(source.width, source.height, GUID_WICPixelFormat32bppBGRA,
@@ -208,6 +415,7 @@ namespace
         Check(frame->SetSize(source.width, source.height), "SetSize");
         WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
         Check(frame->SetPixelFormat(&format), "SetPixelFormat");
+        CopyMetadata(metadataSource, frame.Get(), copy);
         Check(frame->WriteSource(bitmap.Get(), nullptr), "WriteSource");
         Check(frame->Commit(), "frame Commit");
         Check(encoder->Commit(), "encoder Commit");
@@ -240,9 +448,12 @@ namespace
 
 int wmain(int argc, wchar_t** argv)
 {
+    setvbuf(stdout, nullptr, _IONBF, 0);
     std::wstring hook;
     std::wstring outFolder;
     float quality = -1;
+    const CLSID* decoderClsid = nullptr;
+    MetadataCopy copy = MetadataCopy::None;
     std::vector<std::wstring> files;
     for (int i = 1; i < argc; ++i)
     {
@@ -259,6 +470,20 @@ int wmain(int argc, wchar_t** argv)
         {
             outFolder = argv[++i];
         }
+        else if (argument == L"--decoder" && i + 1 < argc)
+        {
+            const std::wstring name = argv[++i];
+            decoderClsid = name == L"parity" ? &kParityDecoder : name == L"microsoft" ? &kMicrosoftDecoder : nullptr;
+        }
+        else if (argument == L"--copy" && i + 1 < argc)
+        {
+            const std::wstring name = argv[++i];
+            copy = name == L"block"    ? MetadataCopy::Block
+                   : name == L"query"  ? MetadataCopy::Query
+                   : name == L"leaves" ? MetadataCopy::Leaves
+                   : name == L"winrt"  ? MetadataCopy::WinRt
+                                       : MetadataCopy::None;
+        }
         else
         {
             files.push_back(argument);
@@ -267,7 +492,8 @@ int wmain(int argc, wchar_t** argv)
     if (files.empty())
     {
         fprintf(stderr,
-                "usage: HeifEncodeCheck [--hook ParityHevc.dll] [--quality 0..1] [--out folder] picture...\n");
+                "usage: HeifEncodeCheck [--hook ParityHevc.dll] [--quality 0..1] [--out folder]\n"
+                "                       [--decoder parity|microsoft] [--copy block|query|leaves|winrt] picture...\n");
         return 2;
     }
     if (outFolder.empty())
@@ -293,10 +519,24 @@ int wmain(int argc, wchar_t** argv)
             printf("%ls\n", file.c_str());
             try
             {
-                const Bitmap source = DecodeWithWic(factory.Get(), file);
+                if (copy == MetadataCopy::WinRt)
+                {
+                    const std::wstring output = (std::filesystem::path(outFolder) /
+                                                 std::filesystem::path(file).stem()).wstring() +
+                                                L".heic";
+                    SaveWithWinRt(std::filesystem::absolute(file).wstring(), std::filesystem::absolute(output).wstring(),
+                                  decoderClsid);
+                    printf("  saved %llu bytes\n",
+                           static_cast<unsigned long long>(std::filesystem::file_size(output)));
+                    PrintExif(output);
+                    continue;
+                }
+                const auto sourceFrame = OpenFrame(factory.Get(), file, decoderClsid);
+                const Bitmap source = DecodeWithWic(factory.Get(), sourceFrame.Get());
                 const std::wstring output =
                     (std::filesystem::path(outFolder) / std::filesystem::path(file).stem()).wstring() + L".heic";
-                const double milliseconds = EncodeWithWic(factory.Get(), source, output, quality);
+                const double milliseconds =
+                    EncodeWithWic(factory.Get(), source, output, quality, sourceFrame.Get(), copy);
                 const auto size = std::filesystem::file_size(output);
                 printf("  saved %ux%u in %.0f ms, %llu bytes (%.2f bits per pixel)\n", source.width, source.height,
                        milliseconds, static_cast<unsigned long long>(size),
@@ -318,6 +558,10 @@ int wmain(int argc, wchar_t** argv)
                     throw std::runtime_error("libheif decodes a different size");
                 }
                 printf("  libheif decodes it, PSNR %.2f dB\n", Psnr(source, decoded));
+                if (copy != MetadataCopy::None)
+                {
+                    PrintExif(output);
+                }
                 double bias[3] = {};
                 double absolute[3] = {};
                 for (uint32_t y = 0; y < source.height; ++y)
@@ -340,6 +584,11 @@ int wmain(int argc, wchar_t** argv)
             catch (const std::exception& error)
             {
                 printf("  FAILED: %s\n", error.what());
+                ++failures;
+            }
+            catch (const winrt::hresult_error& error)
+            {
+                printf("  FAILED: 0x%08lX %ls\n", static_cast<unsigned long>(error.code()), error.message().c_str());
                 ++failures;
             }
         }

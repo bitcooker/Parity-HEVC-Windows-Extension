@@ -31,7 +31,9 @@ container rely on the standard GUID, and Photos works without it.
 Consequences for the plan:
 
 - **Photos works** with the extension as it is: full-resolution pixels, metadata and the
-  colour profile come from our decoder (traced with an instrumented build).
+  colour profile come from our decoder (traced with an instrumented build). Phase 10
+  later made Photos use Microsoft's decoder instead, so that edits keep EXIF (see
+  "Metadata on saving").
 - **Paint** can only work through Microsoft's HEIF decoder, which needs an HEVC decoder
   in Media Foundation: phase 8. Whether a desktop-registered MFT reaches packaged Paint
   is phase 8's first question.
@@ -88,6 +90,23 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
   or Photos stays a re-encode; the Explorer commands are the lossless way.
 - Apps that were running before installation, such as Photos in the background, keep
   failing (0-byte files) until restarted.
+- **Metadata on saving.** Windows' HEIF encoder copies EXIF and XMP only from
+  Microsoft's own HEIF decoder, through a private interface
+  (`{A27CAE65-8BBB-4EB3-B75B-769BA7795FEA}`, defined only in the HEIF extension's
+  `msheif_store.dll`). Traced in Photos with an instrumented decoder: when Photos rotated
+  a photo read through our decoder, the encoder read the metadata blocks, asked for that
+  interface and copied nothing (the saved file had no date, camera or exposure); through
+  Microsoft's decoder the same rotation kept all of it. Copies through the documented
+  routes fail with either decoder: `IWICMetadataBlockWriter::InitializeFromBlockReader`
+  and query-writer copies of whole blocks write nothing, and WinRT
+  `BitmapProperties.SetPropertiesAsync` keeps only the camera model. So in Photos our WIC
+  decoder steps aside (`DllGetClassObject` refuses the class, and WIC takes Microsoft's
+  decoder, which decodes through our video decoder): photos open more slowly there, as in
+  Paint, but keep their metadata when edited. The REG_MULTI_SZ value
+  `MicrosoftDecoderApps` under `HKCU` (or HKLM) `\Software\Parity\HEVC Extension` lists
+  the programs (default `Photos.exe`; empty turns it off). Paint keeps metadata anyway,
+  since it always reads through Microsoft's decoder. `HeifEncodeCheck --decoder
+  parity|microsoft --copy block|query|leaves|winrt` repeats these copies.
 
 ## Known limitations
 
@@ -98,10 +117,11 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
 - **Video is decoded in software** (libde265, a few threads): fine for phone videos up to
   1080p, slow for 4K. The GPU path (phase 6) handles single intra pictures only, not
   video with references.
-- **Paint is slower than the other viewers:** Microsoft's HEIF decoder sends a grid's
-  tiles to the video decoder one at a time, so a 12-megapixel iPhone photo takes about
-  2 s in Paint against 0.1 s through our WIC decoder. Using the GPU for those single
-  intra tiles would help.
+- **Paint is slower than the other viewers,** and so is Photos, which reads HEIC through
+  Microsoft's decoder to keep metadata when saving (see findings): Microsoft's HEIF
+  decoder sends a grid's tiles to the video decoder one at a time, so a 12-megapixel
+  iPhone photo takes about 2 s there against 0.1 s through our WIC decoder. Using the GPU
+  for those single intra tiles would help.
 - **Saving HEIC from Windows apps re-encodes the picture** (Photos and Paint "Save as",
   rotating in Photos and Photo Viewer): Windows' HEIF encoder decodes, converts and
   encodes again through our x265 encoder (phase 10), losing a little quality each time

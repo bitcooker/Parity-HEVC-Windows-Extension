@@ -12,7 +12,7 @@ metadata through COM interfaces. Shell features build on WIC.
 | Decoding in any WIC app | A WIC decoder registered in the decoder category `{7ED96837-96F0-4812-B211-F13C24117ED3}` for `GUID_ContainerFormatHeif`, with byte patterns for the HEIF `ftyp` brands | Yes: `ParityHeif.dll` |
 | Explorer thumbnails | Windows' photo thumbnail provider `{C7657C4A-9F68-40fa-A4DF-96BC08EB3551}`, registered for `.heic` under `SystemFileAssociations`; it decodes through WIC | Registration only |
 | Explorer details, search, sorting | Windows' photo property handler `{a38b883c-1682-497e-97b0-0a3a9e801682}`; it reads EXIF/XMP through WIC metadata | Registration only |
-| Photos app | Uses WIC; behaviour with two HEIF decoders installed is unknown (phase 4) | Maybe |
+| Photos app | Reads HEIC through Microsoft's HEIF decoder and our video decoder: `ParityHeif.dll` refuses its decoder class in `Photos.exe`, so that edits keep EXIF ([limitations.md](limitations.md)) | Phase 8, 10 |
 | Video apps, Paint (through Microsoft's HEIF decoder) | A Media Foundation HEVC decoder (`IMFTransform`), `ParityHevc.dll` | Phase 8 |
 | Lossless rotation from Explorer | Context-menu commands for `.heic`, `.heif` and `.hif` running `ParityRotate.exe` | Phase 9 |
 

@@ -11,6 +11,7 @@
 #include "Common/D3d11HevcDecoder.h"
 #include "Common/Tracing.h"
 #include "HeifDecoder.h"
+#include "HostPolicy.h"
 #include "Registration.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -38,6 +39,15 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void* reserved)
 
 STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** object)
 {
+    if (clsid == __uuidof(HeifDecoder) && parity::wic::DefersToMicrosoftDecoder())
+    {
+        // WIC then takes the next HEIF decoder, Microsoft's (see HostPolicy.h).
+        if (object != nullptr)
+        {
+            *object = nullptr;
+        }
+        return CLASS_E_CLASSNOTAVAILABLE;
+    }
     return Module<InProc>::GetModule().GetClassObject(clsid, iid, object);
 }
 
