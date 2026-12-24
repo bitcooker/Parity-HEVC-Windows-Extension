@@ -50,15 +50,31 @@ for the current user when it is missing. The version is `src\WicCodec\Version.h`
 `Directory.Build.props` and `Directory.Build.targets` here keep the repository's C++
 settings (vcpkg) away from the WiX projects.
 
-## GitHub workflow
+## GitHub workflows
 
-`.github/workflows/installer.yml` builds the setup on a GitHub Windows runner when started
-by hand (Actions > Installer > Run workflow, or `gh workflow run installer.yml`): it builds
-Release, runs the unit tests (the GPU tests skip themselves on the runner, and the Media
-Foundation tests are left out when the runner lacks Media Foundation), builds the setup
-and uploads it as the artifact `ParityHevcExtension-setup` (kept 30 days). Given a tag
-(`-f release_tag=v0.1.0`), it also creates a GitHub Release with the setup attached.
-vcpkg's binary cache is kept between runs, so only the first run builds the dependencies.
+- **`.github/workflows/installer.yml`** builds the setup on a GitHub Windows runner: it
+  builds Release, runs the unit tests (the GPU tests skip themselves on the runner), builds
+  the setup and uploads it as the artifact `ParityHevcExtension-setup` (kept 30 days). Run
+  it by hand for a test build (Actions > Installer > Run workflow, or
+  `gh workflow run installer.yml`). vcpkg's binary cache is kept between runs, so only the
+  first run builds the dependencies (about 23 minutes; later runs about 3).
+- **`.github/workflows/release.yml`** publishes a release. Set the version in
+  `src/WicCodec/Version.h` (and `src/HevcDecoderMft/Version.h`), commit, then push a
+  matching tag:
+
+  ```powershell
+  git tag v0.2.0
+  git push origin v0.2.0
+  ```
+
+  It checks that the tag matches `Version.h` and that no such release exists, builds with
+  `installer.yml`, and creates the GitHub Release with
+  `ParityHevcExtension-<version>-Setup.exe`, `ParityHevcExtension-<version>.msi` and
+  `SHA256SUMS.txt`. Each asset is labelled, and the notes (from
+  `.github/release-notes.md`) describe each one and how to install, uninstall and verify,
+  followed by GitHub's list of changes since the previous release. By hand:
+  `gh workflow run release.yml -f tag=v0.2.0`, with `-f draft=true` for a draft that
+  creates no tag until it is published.
 
 The repository is private, so artifacts and releases are visible only to its owner and
 collaborators: the setup is not distributed ([docs/legal.md](../docs/legal.md)).

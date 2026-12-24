@@ -1,0 +1,47 @@
+HEIC/HEIF photos and HEVC video for Windows without Microsoft's paid HEVC Video Extensions:
+Explorer thumbnails and details, Photos, Photo Viewer and Paint open HEIC; Photos and Paint
+save HEIC; Explorer gets "Rotate right/left (lossless)"; video players get an HEVC decoder.
+
+> **Personal use only.** This build contains an HEVC decoder and encoder (x265, GPL-2.0) and
+> is not for distribution; see `docs/legal.md`.
+
+## Assets
+
+| File | What it is | When to use it |
+|---|---|---|
+| **`{{SETUP}}`** | The setup: installs the Microsoft Visual C++ 2015-2022 Redistributable (x64) when needed, the extension, and Microsoft's HEIF Image Extension from the Microsoft Store when it is missing. | **Use this one.** Run it as administrator; uninstall from Settings > Apps. |
+| `{{MSI}}` | The extension alone, as a Windows Installer package. | Scripted or managed installs (`msiexec`, Intune, Group Policy) on machines that already have the Visual C++ 2015-2022 Redistributable (x64). Installs neither the runtime nor the HEIF Image Extension. |
+| `SHA256SUMS.txt` | SHA-256 checksums of the two files above. | Checking a download: `Get-FileHash <file>` in PowerShell, or `sha256sum -c SHA256SUMS.txt`. |
+
+The files are not code-signed, so Windows SmartScreen may warn before running the setup
+("More info" > "Run anyway").
+
+## Installing
+
+1. Download **`{{SETUP}}`** and run it; Windows asks for administrator rights.
+2. Restart Explorer (or sign out and in) and end Photos in Task Manager, so that programs that
+   were running pick up the extension.
+
+Every user account of the PC is set up at its next sign-in. Silent installation:
+`{{SETUP}} /quiet` (setup), or `msiexec /i {{MSI}} /qn` (MSI, with the runtime installed).
+
+A newer version installs over an older one directly. An installation made with
+`tools/Install.ps1` from the repository must be removed with `tools/Uninstall.ps1` first.
+
+## Uninstalling
+
+Settings > Apps > Installed apps > **Parity HEVC Extension** > Uninstall, or
+`{{SETUP}} /uninstall /quiet`. This removes the extension and restores what it changed;
+the Visual C++ runtime and the HEIF Image Extension stay, since other programs use them.
+Details: `installer/README.md`.
+
+## Requirements
+
+64-bit Windows 10 or 11. A GPU with HEVC decoding (such as Intel Iris Xe) speeds up large
+photos; without one, decoding runs on the CPU.
+
+## Checksums (SHA-256)
+
+```
+{{CHECKSUMS}}
+```
