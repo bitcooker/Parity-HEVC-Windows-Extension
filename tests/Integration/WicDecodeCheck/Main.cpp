@@ -39,6 +39,7 @@ namespace
         UINT height = 0;
         std::vector<uint8_t> bgrx; // 4 bytes per pixel
         double milliseconds = 0;
+        UINT iccProfileSize = 0;
     };
 
     struct Comparison
@@ -192,6 +193,24 @@ namespace
         RETURN_IF_FAILED(decoder->GetFrame(0, &frame));
         RETURN_IF_FAILED(CopyFrame(factory, frame.get(), bitmap));
         bitmap.milliseconds = MillisecondsSince(start);
+
+        UINT contexts = 0;
+        if (SUCCEEDED(frame->GetColorContexts(0, nullptr, &contexts)) && contexts > 0)
+        {
+            std::vector<wil::com_ptr<IWICColorContext>> owned(contexts);
+            std::vector<IWICColorContext*> raw(contexts);
+            for (UINT i = 0; i < contexts; ++i)
+            {
+                RETURN_IF_FAILED(factory->CreateColorContext(&owned[i]));
+                raw[i] = owned[i].get();
+            }
+            RETURN_IF_FAILED(frame->GetColorContexts(contexts, raw.data(), &contexts));
+            UINT size = 0;
+            if (SUCCEEDED(owned[0]->GetProfileBytes(0, nullptr, &size)))
+            {
+                bitmap.iccProfileSize = size;
+            }
+        }
         return S_OK;
     }
 
@@ -321,8 +340,13 @@ namespace
         else
         {
             const auto comparison = SUCCEEDED(parityResult) ? Compare(wic, parity) : std::nullopt;
-            std::printf("  WIC       %s: %ux%u in %.0f ms%s\n", name.c_str(), wic.width, wic.height, wic.milliseconds,
+            std::printf("  WIC       %s: %ux%u in %.0f ms%s", name.c_str(), wic.width, wic.height, wic.milliseconds,
                         comparison && comparison->maxDifference == 0 ? ", identical to Parity" : "");
+            if (wic.iccProfileSize > 0)
+            {
+                std::printf(", ICC profile %u bytes", wic.iccProfileSize);
+            }
+            std::printf("\n");
         }
         return ok;
     }
