@@ -5,7 +5,7 @@ PowerShell 7 scripts:
 | Script | Purpose |
 |---|---|
 | `Build.ps1` | Build the solution with MSBuild; `-Test` runs the unit tests; `-Sanitize` builds everything with AddressSanitizer (also libheif and libde265) into `out\bin\x64\Release-asan` |
-| `Fuzz.ps1` | Build and run the libFuzzer targets in `tests/Fuzz` (`-Minutes`, `-Hours`, `-Workers`, `-Reproduce`) |
+| `Fuzz.ps1` | Build and run the libFuzzer targets in `tests/Fuzz` (`-Minutes`, `-Hours`, `-PlateauHours` to stop when coverage stops growing, `-Workers`, `-Reproduce`) |
 | `Trace.ps1` | Record and print the extension's ETW events while a command runs or for some seconds (administrator) |
 | `Run-AppVerifier.ps1` | Run the unit tests and `WicDecodeCheck` under Application Verifier (administrator) |
 | `Install.ps1` | Copy the DLL to `%ProgramFiles%\Parity HEVC Extension` and register it (administrator) |

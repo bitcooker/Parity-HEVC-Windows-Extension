@@ -78,13 +78,19 @@ in phase 4, before the optional work.
   sample files.
 - Application Verifier and AddressSanitizer runs of the WIC test program.
 - TraceLogging events; behaviour under low memory.
-- **Check:** 24 hours of fuzzing without findings; clean verifier runs.
+- **Check:** fuzzing without findings until coverage stops growing: `FuzzHeifFile` until
+  it has found nothing new for 2 hours (`tools/Fuzz.ps1 -PlateauHours 2`, typically an
+  overnight run), the other targets likewise; clean verifier runs. A fixed 24 hours, the
+  usual rule of thumb, was dropped: the targets saturate at very different speeds
+  (`FuzzMetadata` in minutes), and libheif and libde265 are fuzzed continuously by
+  OSS-Fuzz anyway.
 - **Status.** Built: fuzz targets with instrumented dependencies, AddressSanitizer build,
   TraceLogging events, low-memory test, scripts for tracing and Application Verifier.
   Clean so far: unit tests and `WicDecodeCheck` under ASan; one hour of `FuzzHeifFile`
   (3 workers, 235,000 inputs) and a minute each of the other targets; memory caps from 96
   MB to 1.5 GB. Low-memory testing found that Intel's driver ends the process when out of
-  memory, so the GPU now needs headroom. Open: the 24-hour run and the verifier runs
+  memory, so the GPU now needs headroom. Open: the fuzzing run until coverage stops
+  growing (`tools/Fuzz.ps1 -PlateauHours 2 -Workers 4`) and the verifier runs
   (`tools/Run-AppVerifier.ps1`, administrator).
 
 ## Phase 8: Video (optional)

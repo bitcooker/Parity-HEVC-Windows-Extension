@@ -17,6 +17,7 @@
 .EXAMPLE
     tools/Fuzz.ps1 -Minutes 10               # each target for 10 minutes, one after the other
     tools/Fuzz.ps1 -Target FuzzHeifFile -Hours 24 -Workers 6
+    tools/Fuzz.ps1 -Target FuzzHeifFile -PlateauHours 2 -Workers 4   # overnight: until coverage stops growing
     tools/Fuzz.ps1 -Reproduce fuzz\crashes\FuzzHeifFile\crash-1234
 #>
 [CmdletBinding(DefaultParameterSetName = 'Fuzz')]
@@ -34,6 +35,11 @@ param(
     # Parallel fuzzing processes per target.
     [Parameter(ParameterSetName = 'Fuzz')]
     [int] $Workers = 1,
+
+    # Stop a target once its coverage has not grown for this many hours (-Hours or -Minutes is then the
+    # upper limit; 24 hours if neither is given).
+    [Parameter(ParameterSetName = 'Fuzz')]
+    [double] $PlateauHours = 0,
 
     # Skip building.
     [switch] $NoBuild,
@@ -99,34 +105,84 @@ function Initialize-Corpus([string] $name, [string] $folder) {
     }
 }
 
-$seconds = [int][Math]::Ceiling(($Hours * 60 + $(if ($Hours -gt 0) { 0 } else { $Minutes })) * 60)
+# Without -Hours or -Minutes, a plateau run is capped at 24 hours.
+$limitMinutes = if ($Hours -gt 0) { $Hours * 60 } elseif ($PlateauHours -gt 0 -and -not $PSBoundParameters.ContainsKey('Minutes')) { 24 * 60 } else { $Minutes }
+$seconds = [int][Math]::Ceiling($limitMinutes * 60)
 $selected = if ($Target -eq 'All') { $targets } else { @($Target) }
 $found = 0
+
+# The largest coverage ("ft:", libFuzzer's feature count) any worker has reported so far.
+function Get-Coverage([string[]] $logs) {
+    $best = 0
+    foreach ($log in $logs) {
+        $line = Get-Content $log -Tail 20 -ErrorAction SilentlyContinue | Select-String 'ft: (\d+)' | Select-Object -Last 1
+        if ($line) { $best = [Math]::Max($best, [int]$line.Matches[0].Groups[1].Value) }
+    }
+    $best
+}
+
 foreach ($name in $selected) {
     $corpus = Join-Path $repoRoot "fuzz\corpus\$name"
     $crashes = Join-Path $repoRoot "fuzz\crashes\$name"
     Initialize-Corpus $name $corpus
     New-Item -ItemType Directory $crashes -Force | Out-Null
     $arguments = @(
-        $corpus,
+        "`"$corpus`"",
         "-max_total_time=$seconds",
         '-timeout=30',
         '-rss_limit_mb=4096',
         '-max_len=1048576',
         '-print_final_stats=1',
-        "-artifact_prefix=$crashes\"
+        "`"-artifact_prefix=$crashes\`""
     )
-    if ($name -eq 'FuzzHeifFile') { $arguments += "-dict=$(Join-Path $repoRoot 'tests\Fuzz\heif.dict')" }
-    if ($Workers -gt 1) { $arguments += "-jobs=$Workers", "-workers=$Workers" }
-    Write-Host "Fuzzing $name for $seconds s with $Workers worker(s)"
-    Push-Location $crashes  # -jobs writes fuzz-N.log files to the working folder
+    if ($name -eq 'FuzzHeifFile') { $arguments += "`"-dict=$(Join-Path $repoRoot 'tests\Fuzz\heif.dict')`"" }
+
+    $plateauText = if ($PlateauHours -gt 0) { ", stopping after $PlateauHours h without new coverage" } else { '' }
+    Write-Host "Fuzzing $name for up to $([Math]::Round($seconds / 3600, 2)) h with $Workers worker(s)$plateauText"
+    # Separate processes on one corpus (libFuzzer picks up the others' finds), so that this script can
+    # watch their coverage and stop them.
+    $logs = @()
+    $processes = foreach ($worker in 1..$Workers) {
+        $log = Join-Path $crashes "fuzz-$worker.log"
+        $logs += $log
+        Start-Process (Join-Path $outDir "$name.exe") -ArgumentList $arguments -RedirectStandardError $log `
+            -RedirectStandardOutput "$log.out" -WindowStyle Hidden -PassThru
+    }
+    $started = Get-Date
+    $lastGrowth = $started
+    $coverage = 0
+    $lastReport = $started
     try {
-        & (Join-Path $outDir "$name.exe") @arguments
+        while (@($processes | Where-Object { -not $_.HasExited }).Count -gt 0) {
+            Start-Sleep -Seconds 30
+            $now = Get-Date
+            $current = Get-Coverage $logs
+            if ($current -gt $coverage) {
+                $coverage = $current
+                $lastGrowth = $now
+            }
+            if (($now - $lastReport).TotalMinutes -ge 10) {
+                $lastReport = $now
+                Write-Host ("  {0:hh\:mm} elapsed, coverage {1}, last growth {2:N0} min ago" -f ($now - $started),
+                    $coverage, ($now - $lastGrowth).TotalMinutes)
+            }
+            # A worker that found something has stopped; stop the rest too.
+            if (@($processes | Where-Object { $_.HasExited -and $_.ExitCode -ne 0 }).Count -gt 0) {
+                Write-Host '  A worker stopped with a finding.'
+                break
+            }
+            if ($PlateauHours -gt 0 -and ($now - $lastGrowth).TotalHours -ge $PlateauHours) {
+                Write-Host "  Coverage $coverage has not grown for $PlateauHours h: stopping."
+                break
+            }
+        }
     }
     finally {
-        Pop-Location
+        $processes | Where-Object { -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force }
+        $processes | ForEach-Object { [void]$_.WaitForExit(30000) }
     }
-    $found += @(Get-ChildItem $crashes -File | Where-Object Name -NotLike 'fuzz-*.log').Count
+    Write-Host ("  {0}: {1:hh\:mm} fuzzed, final coverage {2}" -f $name, ((Get-Date) - $started), (Get-Coverage $logs))
+    $found += @(Get-ChildItem $crashes -File | Where-Object Name -NotLike 'fuzz-*').Count
 }
 if ($found -gt 0) {
     throw "$found crash, leak or timeout file(s) in fuzz\crashes. Reproduce with tools/Fuzz.ps1 -Reproduce <file>."
