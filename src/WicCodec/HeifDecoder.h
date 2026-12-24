@@ -1,14 +1,17 @@
 #pragma once
 
 #include <wincodec.h>
+#include <wil/resource.h>
 #include <wrl/implements.h>
 
+#include <memory>
+
+#include "Common/HeifFile.h"
 #include "Guids.h"
 
 namespace parity::wic
 {
-    // WIC decoder for HEIF files with HEVC coding. Phase 1 skeleton: it reports that it cannot decode
-    // anything, so WIC passes files on to other decoders.
+    // WIC decoder for HEIF files whose primary picture is HEVC-coded. The primary picture is frame 0.
     class __declspec(uuid(PARITY_HEIF_DECODER_CLSID_TEXT)) HeifDecoder final
         : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
                                               IWICBitmapDecoder,
@@ -26,5 +29,11 @@ namespace parity::wic
         IFACEMETHODIMP GetThumbnail(IWICBitmapSource** thumbnail) override;
         IFACEMETHODIMP GetFrameCount(UINT* count) override;
         IFACEMETHODIMP GetFrame(UINT index, IWICBitmapFrameDecode** frame) override;
+
+    private:
+        std::shared_ptr<heif::HeifFile> File() const;
+
+        mutable wil::srwlock lock_;
+        std::shared_ptr<heif::HeifFile> file_;
     };
 }

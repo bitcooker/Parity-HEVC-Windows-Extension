@@ -29,12 +29,23 @@
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
+      <AdditionalDependencies>shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="ColorConversionTests.cpp" />
+    <ClCompile Include="HeifFileTests.cpp" />
     <ClCompile Include="HeifLibraryTests.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="WicCodecTests.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="TestData.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <CopyFileToFolders Include="..\data\*.heic;..\data\*.avif;..\data\*.icc">
+      <DestinationFolders>$(OutDir)testdata</DestinationFolders>
+    </CopyFileToFolders>
   </ItemGroup>
   <ItemGroup>
     <None Include="README.md" />

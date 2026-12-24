@@ -1,0 +1,180 @@
+#include <array>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "Common/HeifError.h"
+#include "Common/HeifFile.h"
+#include "TestData.h"
+
+namespace
+{
+    using parity::heif::ErrorKind;
+    using parity::heif::HeifFile;
+    using namespace parity::test;
+
+    // The kind of Error thrown by opening and decoding, or nothing when both succeed.
+    std::optional<ErrorKind> OpenAndDecodeError(IStream* stream, const parity::heif::Limits& limits = {})
+    {
+        try
+        {
+            (void)HeifFile::Open(stream, limits)->Decode();
+            return std::nullopt;
+        }
+        catch (const parity::heif::Error& error)
+        {
+            return error.Kind();
+        }
+    }
+
+    class Orientation : public testing::TestWithParam<int>
+    {
+    };
+
+    TEST_P(Orientation, DecodesUprightAfterHeifTransformations)
+    {
+        const auto file = HeifFile::Open(TestFileStream(L"orientation-" + std::to_wstring(GetParam()) + L".heic").get());
+
+        ASSERT_EQ(file->Width(), 96u);
+        ASSERT_EQ(file->Height(), 64u);
+        const auto picture = file->Decode();
+        ASSERT_EQ(picture->width, 96u);
+        ASSERT_EQ(picture->height, 64u);
+        ExpectQuadrants(picture->pixels.data(), picture->stride, picture->width, picture->height);
+    }
+
+    INSTANTIATE_TEST_SUITE_P(HeifFile, Orientation, testing::Range(1, 9));
+
+    TEST(HeifFile, DecodesGridPictureIncludingPartialEdgeTiles)
+    {
+        const auto file = HeifFile::Open(TestFileStream(L"grid.heic").get());
+
+        ASSERT_EQ(file->Width(), 4000u);
+        ASSERT_EQ(file->Height(), 2250u);
+        const auto picture = file->Decode();
+        ExpectQuadrants(picture->pixels.data(), picture->stride, picture->width, picture->height);
+        EXPECT_TRUE(PixelNear(picture->pixels.data(), picture->stride, 0, 0, kRed));
+        EXPECT_TRUE(PixelNear(picture->pixels.data(), picture->stride, 3999, 2249, kGrey));
+    }
+
+    TEST(HeifFile, DecodesOddSize)
+    {
+        const auto file = HeifFile::Open(TestFileStream(L"odd-size.heic").get());
+
+        ASSERT_EQ(file->Width(), 97u);
+        ASSERT_EQ(file->Height(), 65u);
+        const auto picture = file->Decode();
+        ExpectQuadrants(picture->pixels.data(), picture->stride, picture->width, picture->height);
+        EXPECT_TRUE(PixelNear(picture->pixels.data(), picture->stride, 96, 64, kGrey));
+    }
+
+    TEST(HeifFile, FillsTheUnusedByteOfEachPixel)
+    {
+        const auto picture = HeifFile::Open(TestFileStream(L"odd-size.heic").get())->Decode();
+
+        for (size_t offset = 3; offset < picture->pixels.size(); offset += 4)
+        {
+            ASSERT_EQ(picture->pixels[offset], 0xFF) << offset;
+        }
+    }
+
+    TEST(HeifFile, ExposesEmbeddedIccProfile)
+    {
+        const auto file = HeifFile::Open(TestFileStream(L"icc.heic").get());
+
+        const auto expected = ReadTestFile(L"test-p3.icc");
+        ASSERT_FALSE(expected.empty());
+        EXPECT_EQ(std::vector<uint8_t>(file->IccProfile().begin(), file->IccProfile().end()), expected);
+        EXPECT_FALSE(file->ConvertsToSrgb());
+    }
+
+    TEST(HeifFile, SrgbPictureHasNoProfileAndNoConversion)
+    {
+        const auto file = HeifFile::Open(TestFileStream(L"orientation-1.heic").get());
+
+        EXPECT_TRUE(file->IccProfile().empty());
+        EXPECT_FALSE(file->ConvertsToSrgb());
+    }
+
+    TEST(HeifFile, ReadsFromTheStreamPosition)
+    {
+        const auto file = HeifFile::Open(StreamOf(ReadTestFile(L"orientation-6.heic"), 1000).get());
+
+        EXPECT_EQ(file->Width(), 96u);
+        const auto picture = file->Decode();
+        ExpectQuadrants(picture->pixels.data(), picture->stride, picture->width, picture->height);
+    }
+
+    TEST(HeifFile, CachesTheDecodedPictureAcrossThreads)
+    {
+        const auto file = HeifFile::Open(TestFileStream(L"grid.heic").get());
+
+        std::array<std::shared_ptr<const parity::heif::Picture>, 4> results;
+        std::vector<std::thread> threads;
+        for (auto& result : results)
+        {
+            threads.emplace_back([&file, &result] { result = file->Decode(); });
+        }
+        for (auto& thread : threads)
+        {
+            thread.join();
+        }
+
+        for (const auto& result : results)
+        {
+            EXPECT_EQ(result, results[0]);
+        }
+    }
+
+    TEST(HeifFile, RecognisesHevcHeifOnly)
+    {
+        EXPECT_TRUE(HeifFile::IsHevcHeif(TestFileStream(L"grid.heic").get()));
+        EXPECT_TRUE(HeifFile::IsHevcHeif(TestFileStream(L"orientation-1.heic").get()));
+        EXPECT_FALSE(HeifFile::IsHevcHeif(TestFileStream(L"not-hevc.avif").get()));
+        EXPECT_FALSE(HeifFile::IsHevcHeif(TestFileStream(L"test-p3.icc").get()));
+        EXPECT_FALSE(HeifFile::IsHevcHeif(StreamOf({}).get()));
+    }
+
+    TEST(HeifFile, RejectsOtherFormats)
+    {
+        const std::vector<uint8_t> jpeg{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1};
+
+        EXPECT_EQ(OpenAndDecodeError(TestFileStream(L"not-hevc.avif").get()), ErrorKind::NotHevcHeif);
+        EXPECT_EQ(OpenAndDecodeError(StreamOf(jpeg).get()), ErrorKind::NotHevcHeif);
+        EXPECT_EQ(OpenAndDecodeError(StreamOf({}).get()), ErrorKind::NotHevcHeif);
+    }
+
+    TEST(HeifFile, RejectsFilesTruncatedBeforeThePictureData)
+    {
+        const auto data = ReadTestFile(L"grid.heic");
+
+        for (const size_t length : {size_t{16}, size_t{200}})
+        {
+            const auto error = OpenAndDecodeError(StreamOf(std::span(data).first(length)).get());
+            EXPECT_TRUE(error == ErrorKind::InvalidData || error == ErrorKind::NotHevcHeif) << length;
+        }
+    }
+
+    TEST(HeifFile, DecodesWhatIsLeftOfTruncatedPictureData)
+    {
+        // Like viewers do with truncated JPEGs: libheif's non-strict decoding fills in what is missing.
+        const auto data = ReadTestFile(L"grid.heic");
+
+        for (const size_t length : {data.size() / 2, data.size() - 1})
+        {
+            const auto error = OpenAndDecodeError(StreamOf(std::span(data).first(length)).get());
+            EXPECT_TRUE(!error || error == ErrorKind::InvalidData) << length;
+        }
+    }
+
+    TEST(HeifFile, EnforcesThePixelLimit)
+    {
+        parity::heif::Limits limits;
+        limits.maxPixels = 1'000'000;
+
+        EXPECT_EQ(OpenAndDecodeError(TestFileStream(L"grid.heic").get(), limits), ErrorKind::LimitExceeded);
+        EXPECT_EQ(OpenAndDecodeError(TestFileStream(L"orientation-1.heic").get(), limits), std::nullopt);
+    }
+}

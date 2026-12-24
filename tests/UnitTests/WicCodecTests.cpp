@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <wincodec.h>
 
+#include <cstring>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -13,10 +14,12 @@
 #include <wil/resource.h>
 #include <wil/win32_helpers.h>
 
+#include "TestData.h"
 #include "WicCodec/Guids.h"
 
 namespace
 {
+    using namespace parity::test;
     using DllGetClassObjectFn = HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, void**);
     using DllFunctionFn = HRESULT(STDAPICALLTYPE*)();
 
@@ -97,31 +100,203 @@ namespace
         EXPECT_EQ(hr, CLASS_E_CLASSNOTAVAILABLE);
     }
 
-    TEST_F(WicCodec, SkeletonDecoderDeclinesEveryFile)
-    {
-        wil::com_ptr<IWICBitmapDecoder> decoder;
-        ASSERT_HRESULT_SUCCEEDED(codec_.CreateDecoder(&decoder));
-        wil::com_ptr<IStream> stream;
-        ASSERT_HRESULT_SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &stream));
-
-        DWORD capability = ~0u;
-        EXPECT_HRESULT_SUCCEEDED(decoder->QueryCapability(stream.get(), &capability));
-        EXPECT_EQ(capability, 0u);
-
-        UINT frames = 1;
-        EXPECT_EQ(decoder->GetFrameCount(&frames), WINCODEC_ERR_NOTINITIALIZED);
-        EXPECT_EQ(frames, 0u);
-    }
-
     TEST_F(WicCodec, CanUnloadOnlyWithoutLiveObjects)
     {
         const auto canUnloadNow = codec_.Get<DllFunctionFn>("DllCanUnloadNow");
         wil::com_ptr<IWICBitmapDecoder> decoder;
         ASSERT_HRESULT_SUCCEEDED(codec_.CreateDecoder(&decoder));
+        ASSERT_HRESULT_SUCCEEDED(decoder->Initialize(TestFileStream(L"orientation-1.heic").get(),
+                                                     WICDecodeMetadataCacheOnDemand));
+        wil::com_ptr<IWICBitmapFrameDecode> frame;
+        ASSERT_HRESULT_SUCCEEDED(decoder->GetFrame(0, &frame));
+        decoder.reset();
 
         EXPECT_EQ(canUnloadNow(), S_FALSE);
-        decoder.reset();
+        frame.reset();
         EXPECT_EQ(canUnloadNow(), S_OK);
+    }
+
+    // A decoder initialised with a test picture, and its frame.
+    class WicDecoding : public WicCodec
+    {
+    protected:
+        void Open(const std::wstring& name)
+        {
+            ASSERT_HRESULT_SUCCEEDED(codec_.CreateDecoder(&decoder_));
+            ASSERT_HRESULT_SUCCEEDED(decoder_->Initialize(TestFileStream(name).get(), WICDecodeMetadataCacheOnDemand));
+            ASSERT_HRESULT_SUCCEEDED(decoder_->GetFrame(0, &frame_));
+        }
+
+        std::vector<uint8_t> CopyAll(UINT stride = 0)
+        {
+            UINT width = 0;
+            UINT height = 0;
+            EXPECT_HRESULT_SUCCEEDED(frame_->GetSize(&width, &height));
+            stride = stride != 0 ? stride : width * 4;
+            std::vector<uint8_t> pixels(size_t(stride) * height);
+            EXPECT_HRESULT_SUCCEEDED(
+                frame_->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data()));
+            return pixels;
+        }
+
+        wil::com_ptr<IWICBitmapDecoder> decoder_;
+        wil::com_ptr<IWICBitmapFrameDecode> frame_;
+    };
+
+    TEST_F(WicDecoding, ReportsOneFrameWithDisplayedSizeAndFormat)
+    {
+        Open(L"orientation-6.heic");
+
+        UINT count = 0;
+        ASSERT_HRESULT_SUCCEEDED(decoder_->GetFrameCount(&count));
+        EXPECT_EQ(count, 1u);
+        UINT width = 0;
+        UINT height = 0;
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetSize(&width, &height));
+        EXPECT_EQ(width, 96u);
+        EXPECT_EQ(height, 64u);
+        WICPixelFormatGUID format{};
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetPixelFormat(&format));
+        EXPECT_EQ(format, GUID_WICPixelFormat32bppBGR);
+        double dpiX = 0;
+        double dpiY = 0;
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetResolution(&dpiX, &dpiY));
+        EXPECT_EQ(dpiX, 96.0);
+        EXPECT_EQ(dpiY, 96.0);
+        EXPECT_TRUE(frame_.try_query<IWICBitmapSource>());
+    }
+
+    TEST_F(WicDecoding, CopiesUprightPixels)
+    {
+        Open(L"orientation-6.heic");
+
+        const auto pixels = CopyAll();
+
+        ExpectQuadrants(pixels.data(), 96 * 4, 96, 64);
+    }
+
+    TEST_F(WicDecoding, CopiesRectangleWithPaddedStride)
+    {
+        Open(L"odd-size.heic");
+        const auto full = CopyAll();
+
+        const WICRect rect{40, 30, 50, 20};
+        const UINT stride = 50 * 4 + 12;
+        std::vector<uint8_t> part(size_t(stride) * 19 + 50 * 4);
+        ASSERT_HRESULT_SUCCEEDED(frame_->CopyPixels(&rect, stride, static_cast<UINT>(part.size()), part.data()));
+
+        for (int y = 0; y < rect.Height; ++y)
+        {
+            const auto* expected = full.data() + size_t(rect.Y + y) * 97 * 4 + size_t(rect.X) * 4;
+            ASSERT_EQ(0, std::memcmp(part.data() + size_t(y) * stride, expected, 50 * 4)) << "row " << y;
+        }
+    }
+
+    TEST_F(WicDecoding, CopyPixelsValidatesArguments)
+    {
+        Open(L"orientation-1.heic");
+        std::vector<uint8_t> buffer(96 * 4 * 64);
+        const auto size = static_cast<UINT>(buffer.size());
+
+        const WICRect outside{90, 0, 10, 10};
+        EXPECT_EQ(frame_->CopyPixels(&outside, 96 * 4, size, buffer.data()), E_INVALIDARG);
+        const WICRect negative{-1, 0, 10, 10};
+        EXPECT_EQ(frame_->CopyPixels(&negative, 96 * 4, size, buffer.data()), E_INVALIDARG);
+        EXPECT_EQ(frame_->CopyPixels(nullptr, 95 * 4, size, buffer.data()), E_INVALIDARG);
+        EXPECT_EQ(frame_->CopyPixels(nullptr, 96 * 4, size - 1, buffer.data()), WINCODEC_ERR_INSUFFICIENTBUFFER);
+        EXPECT_EQ(frame_->CopyPixels(nullptr, 96 * 4, size, nullptr), E_INVALIDARG);
+        const WICRect empty{10, 10, 0, 0};
+        EXPECT_HRESULT_SUCCEEDED(frame_->CopyPixels(&empty, 0, 0, buffer.data()));
+    }
+
+    TEST_F(WicDecoding, ReturnsEmbeddedIccProfile)
+    {
+        Open(L"icc.heic");
+        const auto factory = wil::CoCreateInstance<IWICImagingFactory>(CLSID_WICImagingFactory);
+        wil::com_ptr<IWICColorContext> context;
+        ASSERT_HRESULT_SUCCEEDED(factory->CreateColorContext(&context));
+
+        UINT count = 0;
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetColorContexts(0, nullptr, &count));
+        EXPECT_EQ(count, 1u);
+        IWICColorContext* contexts[] = {context.get()};
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetColorContexts(1, contexts, &count));
+
+        UINT size = 0;
+        ASSERT_HRESULT_SUCCEEDED(context->GetProfileBytes(0, nullptr, &size));
+        std::vector<uint8_t> profile(size);
+        ASSERT_HRESULT_SUCCEEDED(context->GetProfileBytes(size, profile.data(), &size));
+        EXPECT_EQ(profile, ReadTestFile(L"test-p3.icc"));
+    }
+
+    TEST_F(WicDecoding, ReportsNoColorContextWithoutProfile)
+    {
+        Open(L"orientation-1.heic");
+
+        UINT count = 7;
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetColorContexts(0, nullptr, &count));
+        EXPECT_EQ(count, 0u);
+    }
+
+    TEST_F(WicDecoding, RejectsSecondInitializeAndMissingFrames)
+    {
+        Open(L"orientation-1.heic");
+
+        EXPECT_EQ(decoder_->Initialize(TestFileStream(L"orientation-1.heic").get(), WICDecodeMetadataCacheOnDemand),
+                  WINCODEC_ERR_WRONGSTATE);
+        wil::com_ptr<IWICBitmapFrameDecode> frame;
+        EXPECT_EQ(decoder_->GetFrame(1, &frame), WINCODEC_ERR_FRAMEMISSING);
+        wil::com_ptr<IWICBitmapSource> thumbnail;
+        EXPECT_EQ(frame_->GetThumbnail(&thumbnail), WINCODEC_ERR_CODECNOTHUMBNAIL);
+    }
+
+    TEST_F(WicCodec, UninitializedDecoderHasNoFrames)
+    {
+        wil::com_ptr<IWICBitmapDecoder> decoder;
+        ASSERT_HRESULT_SUCCEEDED(codec_.CreateDecoder(&decoder));
+
+        UINT frames = 1;
+        EXPECT_EQ(decoder->GetFrameCount(&frames), WINCODEC_ERR_NOTINITIALIZED);
+        EXPECT_EQ(frames, 0u);
+        wil::com_ptr<IWICBitmapFrameDecode> frame;
+        EXPECT_EQ(decoder->GetFrame(0, &frame), WINCODEC_ERR_NOTINITIALIZED);
+    }
+
+    TEST_F(WicCodec, QueryCapabilityAcceptsHevcHeifAndKeepsStreamPosition)
+    {
+        wil::com_ptr<IWICBitmapDecoder> decoder;
+        ASSERT_HRESULT_SUCCEEDED(codec_.CreateDecoder(&decoder));
+
+        const auto stream = StreamOf(ReadTestFile(L"grid.heic"), 100);
+        DWORD capability = 0;
+        ASSERT_HRESULT_SUCCEEDED(decoder->QueryCapability(stream.get(), &capability));
+        EXPECT_EQ(capability, DWORD{WICBitmapDecoderCapabilityCanDecodeAllImages |
+                                    WICBitmapDecoderCapabilityCanDecodeSomeImages});
+        ULARGE_INTEGER position{};
+        ASSERT_HRESULT_SUCCEEDED(stream->Seek({}, STREAM_SEEK_CUR, &position));
+        EXPECT_EQ(position.QuadPart, 100u);
+    }
+
+    TEST_F(WicCodec, DeclinesOtherFormats)
+    {
+        wil::com_ptr<IWICBitmapDecoder> decoder;
+        ASSERT_HRESULT_SUCCEEDED(codec_.CreateDecoder(&decoder));
+
+        DWORD capability = ~0u;
+        ASSERT_HRESULT_SUCCEEDED(decoder->QueryCapability(TestFileStream(L"not-hevc.avif").get(), &capability));
+        EXPECT_EQ(capability, 0u);
+        EXPECT_EQ(decoder->Initialize(TestFileStream(L"not-hevc.avif").get(), WICDecodeMetadataCacheOnDemand),
+                  WINCODEC_ERR_UNKNOWNIMAGEFORMAT);
+    }
+
+    TEST_F(WicCodec, ReportsCorruptFilesAsBadImage)
+    {
+        wil::com_ptr<IWICBitmapDecoder> decoder;
+        ASSERT_HRESULT_SUCCEEDED(codec_.CreateDecoder(&decoder));
+        auto data = ReadTestFile(L"grid.heic");
+        data.resize(200);
+
+        EXPECT_EQ(decoder->Initialize(StreamOf(data).get(), WICDecodeMetadataCacheOnDemand), WINCODEC_ERR_BADIMAGE);
     }
 
     // Redirects HKEY_LOCAL_MACHINE to a scratch key under HKEY_CURRENT_USER for the lifetime of the
@@ -207,7 +382,7 @@ namespace
         EXPECT_EQ(String(DecoderKey(), L"Vendor"), parity::wic::kVendorGuid);
         EXPECT_EQ(String(DecoderKey(), L"FileExtensions"), L".heic,.heif,.hif");
         EXPECT_TRUE(KeyExists(DecoderKey() + L"\\Formats\\{6FDDC324-4E03-4BFE-B185-3D77768DC90E}"));
-        EXPECT_TRUE(KeyExists(DecoderKey() + L"\\Formats\\{6FDDC324-4E03-4BFE-B185-3D77768DC90F}"));
+        EXPECT_FALSE(KeyExists(DecoderKey() + L"\\Formats\\{6FDDC324-4E03-4BFE-B185-3D77768DC90F}"));
 
         const auto instance = CategoryInstances() + L"\\" + parity::wic::kDecoderClsid;
         EXPECT_EQ(String(instance, L"CLSID"), parity::wic::kDecoderClsid);

@@ -3,5 +3,7 @@
 *.heic binary
 *.heif binary
 *.hif binary
+*.avif binary
+*.icc binary
 *.jpg binary
 *.png binary

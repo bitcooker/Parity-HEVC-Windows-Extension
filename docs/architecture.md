@@ -58,20 +58,25 @@ thin COM layer: it translates WIC calls into `Common` calls, and exceptions into
 
 1. **Initialize.** `IWICBitmapDecoder::Initialize` receives an `IStream`. The decoder
    reads through it (libheif reader callbacks), never by path, because WIC streams may
-   be in memory or virtual.
-2. **Open.** libheif parses the boxes within its security limits; the primary picture is
-   frame 0.
+   be in memory or virtual. The stream's position at that point is the start of the file;
+   every read seeks first, because the caller may move the shared stream in between.
+2. **Open.** libheif parses the boxes within its security limits (and ours: at most
+   16384 x 16384 pixels). The primary picture is frame 0; it must be HEVC-coded, directly
+   or as a grid of HEVC tiles, otherwise the decoder declines the file (AVIF, for example).
 3. **Size and format.** `GetSize` reports the displayed size, after rotation and
-   cropping. `GetPixelFormat` reports `GUID_WICPixelFormat32bppBGR` for 8-bit pictures
-   (`32bppBGRA` with alpha), and 64-bit RGBA formats for 10-bit pictures (phase 5).
-4. **Pixels.** `CopyPixels` decodes on first use and caches the result for the frame's
-   lifetime; later calls copy the requested rectangle. libheif decodes grid tiles in
-   parallel.
+   cropping. `GetPixelFormat` reports `GUID_WICPixelFormat32bppBGR` for 8-bit pictures;
+   `32bppBGRA` with alpha and 64-bit RGBA formats for 10-bit pictures follow in phase 5.
+4. **Pixels.** `CopyPixels` decodes on first use and caches the result in the decoder,
+   shared by its frames; later calls copy the requested rectangle. libheif decodes grid
+   tiles in parallel and converts YCbCr to RGB using the picture's matrix coefficients.
 5. **Orientation.** HEIF transformations are part of the picture and are always applied.
    The EXIF orientation exposed through metadata is reported as 1 (upright), so viewers
    do not rotate a second time.
-6. **Colour.** An ICC profile is returned through `GetColorContexts`; otherwise nclx
-   colour information is converted to sRGB while decoding.
+6. **Colour.** An ICC profile is returned through `GetColorContexts`, and the pixels are
+   left as they are. Without one, nclx colour information with primaries other than
+   BT.709 (Display P3, BT.2020) is converted to sRGB while decoding (`GamutConverter`:
+   linearise, 3 x 3 matrix with Bradford white-point adaptation, clip, sRGB encode).
+   libheif itself does not convert primaries.
 7. **Fast path.** `IWICBitmapSourceTransform::CopyPixels` with a smaller size uses the
    HEIF thumbnail when it is large enough, otherwise decodes and scales. Explorer
    thumbnails use this.

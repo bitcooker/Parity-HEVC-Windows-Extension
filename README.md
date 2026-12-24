@@ -14,10 +14,11 @@ answers (see [docs/limitations.md](docs/limitations.md)).
 
 ## Status
 
-Phase 1, build skeleton. The solution builds and `ParityHeif.dll` registers as a WIC
-decoder, but it does not decode yet: it declines every file, so WIC keeps using the other
-installed decoders. [docs/plan.md](docs/plan.md) lists the phases and the check that
-closes each one.
+Phase 2, software decoding. `ParityHeif.dll` decodes the primary picture of HEIC files
+(single pictures and grids, with rotation, mirroring and cropping applied, and ICC and
+nclx colour handling) through WIC. Explorer thumbnails and details follow in phase 3.
+[docs/plan.md](docs/plan.md) lists the phases and the check that closes each one;
+[docs/limitations.md](docs/limitations.md) lists what is not handled yet.
 
 ## How it works
 
@@ -51,7 +52,8 @@ src/Common/          shared code: HEIF reading, colour, pixel conversion, loggin
 src/WicCodec/        ParityHeif.dll: WIC decoder, frame, metadata reader, registration
 src/HevcDecoderMft/  optional, later: HEVC Media Foundation decoder
 tests/UnitTests/     GoogleTest unit tests for src/Common and the codec classes
-tests/Integration/   scripts that decode sample files through WIC and the shell
+tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the shell
+tests/data/          generated test pictures (tools/New-TestImages.ps1)
 tools/               install, uninstall and diagnostic scripts
 samples/             local test images (not committed)
 docs/                documentation
@@ -80,4 +82,10 @@ tools/Install.ps1                # copy to %ProgramFiles%\Parity HEVC Extension,
 tools/Show-WicDecoders.ps1       # list HEIF decoders as WIC sees them
 tools/Show-WicDecoders.ps1 photo.heic   # which decoder WIC picks for a file
 tools/Uninstall.ps1
+```
+
+Compare decoding of real photos with libheif's, without installing:
+
+```powershell
+out\bin\x64\Release\WicDecodeCheck.exe --png out\png samples
 ```

@@ -19,9 +19,9 @@ namespace parity::wic
         constexpr wchar_t kClassesRoot[] = L"SOFTWARE\\Classes\\CLSID\\";
         constexpr wchar_t kDecoderCategory[] = L"{7ED96837-96F0-4812-B211-F13C24117ED3}";
         constexpr wchar_t kContainerFormatHeif[] = L"{E1E62521-6787-405B-A339-500715B5763F}";
+        // Pixel formats the decoder produces. 32bppBGRA follows with alpha support (phase 5).
         constexpr std::array kPixelFormats{
             L"{6FDDC324-4E03-4BFE-B185-3D77768DC90E}", // GUID_WICPixelFormat32bppBGR
-            L"{6FDDC324-4E03-4BFE-B185-3D77768DC90F}", // GUID_WICPixelFormat32bppBGRA
         };
 
         // Major brands of HEIF files with HEVC pictures (ISO/IEC 23008-12). Each becomes a pattern that

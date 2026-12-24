@@ -21,6 +21,31 @@
 - **CPU decoding until phase 6.** GPU decoding is optional and comes late.
 - **Not distributable.** See [legal.md](legal.md).
 
+Until phase 5:
+
+- Pictures are delivered as 8-bit `32bppBGR`: 10-bit pictures are reduced to 8 bits and
+  an alpha channel is ignored.
+- PQ and HLG pictures are not tone-mapped, so they look flat.
+
+Behaviour worth knowing:
+
+- **Truncated files** decode as far as their data goes, with the rest filled in, as
+  viewers do with truncated JPEGs. Files cut off before the picture data are rejected.
+- **Colour.** An embedded ICC profile is passed to WIC untouched; applications that
+  colour-manage (Photo Viewer, Photos) apply it. Pictures described only by nclx colour
+  information with wide-gamut primaries (Display P3, BT.2020) are converted to sRGB
+  while decoding. BT.709-family transfer curves are shown like sRGB, as other viewers do.
+
+## Findings
+
+- **Phase 2, decoder choice.** With our decoder registered per user (not yet in HKLM),
+  WIC still chose the CopyTrans HEIC decoder for every test file, and CopyTrans failed
+  on all small ones (`E_FAIL`). Both decoders have the default `ArbitrationPriority`
+  of 0, the highest; a lower value wins and 0 is the minimum, so our registration cannot
+  outrank CopyTrans by that value. While CopyTrans is installed, Paint and Photo Viewer
+  may therefore use it instead of ours. To be confirmed with the HKLM installation and
+  investigated in phase 4.
+
 ## Risks
 
 | Risk | Impact | Mitigation |

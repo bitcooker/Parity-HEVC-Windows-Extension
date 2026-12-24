@@ -1,7 +1,8 @@
 # Unit tests
 
-GoogleTest tests for `src/Common` and the codec classes, using generated HEIC files.
-Run from Visual Studio's Test Explorer, `tools/Build.ps1 -Test`, or
+GoogleTest tests for `src/Common` and the codec classes, using the generated HEIC files in
+[tests/data](../data/README.md), which the build copies to `testdata` next to the test
+executable. Run from Visual Studio's Test Explorer, `tools/Build.ps1 -Test`, or
 `out\bin\x64\<Configuration>\UnitTests.exe`.
 
 The codec tests load `ParityHeif.dll` from the output folder without registering it.
