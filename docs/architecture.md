@@ -13,7 +13,7 @@ metadata through COM interfaces. Shell features build on WIC.
 | Explorer thumbnails | Windows' photo thumbnail provider `{C7657C4A-9F68-40fa-A4DF-96BC08EB3551}`, registered for `.heic` under `SystemFileAssociations`; it decodes through WIC | Registration only |
 | Explorer details, search, sorting | Windows' photo property handler `{a38b883c-1682-497e-97b0-0a3a9e801682}`; it reads EXIF/XMP through WIC metadata | Registration only |
 | Photos app | Uses WIC; behaviour with two HEIF decoders installed is unknown (phase 4) | Maybe |
-| Video apps | A Media Foundation HEVC decoder (`IMFTransform`) | Optional, phase 8 |
+| Video apps, Paint (through Microsoft's HEIF decoder) | A Media Foundation HEVC decoder (`IMFTransform`), `ParityHevc.dll` | Phase 8 |
 
 This mirrors how the CopyTrans HEIC extension integrates (inspected on the reference
 machine), but reuses Windows' built-in property handler as well, so less of our code runs
@@ -175,6 +175,23 @@ fixed-function HEVC decoder (`D3D11_DECODER_PROFILE_HEVC_VLD_MAIN`/`MAIN10`).
   0.29 instead of 0.64 s for 37-megapixel single pictures, 0.25 instead of 0.43 s for a
   31-megapixel grid of 128 tiles, and 0.11 instead of 0.14 s for 12-megapixel iPhone
   photos. The rest of the time is libheif's YCbCr-to-RGB conversion, which both paths share.
+
+## Video decoder (ParityHevc.dll)
+
+A synchronous Media Foundation transform (`src/HevcDecoderMft`) that decodes HEVC video
+with libde265 (`hevc::StreamDecoder` in Common), with references and B-frame reordering.
+
+- **Input:** `MFVideoFormat_HEVC`, `HEVC_ES` and `HVCF`, as Annex B byte stream or NAL
+  units with 4-byte lengths; parameter sets from `MF_MT_MPEG_SEQUENCE_HEADER` and in-band.
+  Each sample is one access unit and is decoded at once.
+- **Output:** NV12 for 8-bit and P010 for 10-bit streams (either can be chosen; the other
+  depth is converted), in system memory, caller-allocated or allocated by the decoder.
+  Odd sizes are padded to even and the display aperture is set; 4:0:0, 4:2:2 and 4:4:4
+  are reduced to 4:2:0. A picture of a new size raises `MF_E_TRANSFORM_STREAM_CHANGE`.
+- **Registration:** `MFTRegister` (HKLM) for the video decoder category, and the
+  registering user's preferred decoder for `HEVC` and `HVCF` (HKCU), which makes
+  Microsoft's HEIF decoder use it (see [limitations.md](limitations.md)). Replaced
+  preferences are saved and restored on unregistration.
 
 ## Registration
 

@@ -32,6 +32,7 @@
     <ClInclude Include="HeifFile.h" />
     <ClInclude Include="HeifLibrary.h" />
     <ClInclude Include="HevcBitstream.h" />
+    <ClInclude Include="HevcStreamDecoder.h" />
     <ClInclude Include="Metadata.h" />
     <ClInclude Include="Parallel.h" />
     <ClInclude Include="Picture.h" />
@@ -47,6 +48,7 @@
     <ClCompile Include="HeifFile.cpp" />
     <ClCompile Include="HeifLibrary.cpp" />
     <ClCompile Include="HevcBitstream.cpp" />
+    <ClCompile Include="HevcStreamDecoder.cpp" />
     <ClCompile Include="Metadata.cpp" />
     <ClCompile Include="Picture.cpp" />
     <ClCompile Include="Scaling.cpp" />

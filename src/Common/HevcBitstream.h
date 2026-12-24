@@ -173,4 +173,22 @@ namespace parity::hevc
     // Parses data in libheif's decoder input format: NAL units, each preceded by a 4-byte big-endian
     // length. Never throws for bad data; reports it as unsupported instead.
     [[nodiscard]] ParseResult ParsePicture(std::span<const uint8_t> data);
+
+    // What the first sequence parameter set says about the pictures to come.
+    struct SequenceInfo
+    {
+        uint32_t width = 0; // after the conformance window
+        uint32_t height = 0;
+        uint8_t bitDepth = 8;
+        uint8_t chromaFormatIdc = 1;
+        ColourDescription colour;
+    };
+
+    // Finds and parses the first SPS in an Annex B byte stream (start codes) or in NAL units with 4-byte
+    // lengths. Nothing when there is no valid SPS. Never throws.
+    [[nodiscard]] std::optional<SequenceInfo> ParseSequenceInfo(std::span<const uint8_t> data) noexcept;
+
+    // True when 'data' is NAL units with 4-byte big-endian lengths that cover it exactly. Such data can
+    // start with 00 00 01 (a length of 256 to 511), so this is checked before looking for start codes.
+    [[nodiscard]] bool IsLengthPrefixed(std::span<const uint8_t> data) noexcept;
 }

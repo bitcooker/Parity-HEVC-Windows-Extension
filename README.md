@@ -5,8 +5,8 @@ Native HEIC/HEIF support for Windows, without Microsoft's *HEVC Video Extensions
 Once installed, Windows components and apps that read images through the Windows
 Imaging Component (WIC) can open HEIC photos: File Explorer thumbnails, previews and
 details, the **Photos** app, the classic Windows Photo Viewer, and other WIC-based
-programs. Paint is the exception: it insists on Microsoft's own HEIF decoder (see
-[docs/limitations.md](docs/limitations.md)).
+programs. Paint, which insists on Microsoft's own HEIF decoder, and video players get an
+HEVC decoder for Media Foundation (see [docs/limitations.md](docs/limitations.md)).
 
 > **Personal use only.** This project is built for use on the author's own computer.
 > It contains an HEVC decoder, and HEVC is covered by patents. Do not distribute
@@ -20,7 +20,7 @@ HLG, tone-mapped to SDR), further pictures as frames; ICC and nclx colour handli
 pictures are decoded on the GPU (Direct3D 11 Video), with libde265 as the fallback. It
 exposes EXIF and XMP metadata for Explorer's Details columns,
 and serves thumbnails from the embedded HEIF thumbnail or a scaled decode. The Photos
-app uses it; Paint needs the optional phase 8.
+app uses it. `ParityHevc.dll`, a Media Foundation HEVC decoder, lets video players and Paint (through Microsoft's HEIF decoder) decode HEVC too.
 [docs/plan.md](docs/plan.md) lists the phases and the check that closes each one;
 [docs/limitations.md](docs/limitations.md) lists what is not handled yet.
 
@@ -54,7 +54,7 @@ no separate shell extension. Details: [docs/architecture.md](docs/architecture.m
 ```
 src/Common/          shared code: HEIF reading, colour, pixel conversion, logging
 src/WicCodec/        ParityHeif.dll: WIC decoder, frame, metadata reader, registration
-src/HevcDecoderMft/  optional, later: HEVC Media Foundation decoder
+src/HevcDecoderMft/  ParityHevc.dll: HEVC video decoder for Media Foundation
 tests/UnitTests/     GoogleTest unit tests for src/Common and the codec classes
 tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the shell
 tests/data/          generated test pictures (tools/New-TestImages.ps1)

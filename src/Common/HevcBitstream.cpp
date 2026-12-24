@@ -735,4 +735,100 @@ namespace parity::hevc
             return {std::nullopt, "out of memory"};
         }
     }
+
+    bool IsLengthPrefixed(std::span<const uint8_t> data) noexcept
+    {
+        size_t position = 0;
+        while (position < data.size())
+        {
+            if (data.size() - position < 4)
+            {
+                return false;
+            }
+            const uint32_t length = (uint32_t{data[position]} << 24) | (uint32_t{data[position + 1]} << 16) |
+                                    (uint32_t{data[position + 2]} << 8) | data[position + 3];
+            position += 4;
+            if (length < 2 || length > data.size() - position || (data[position] & 0x80) != 0)
+            {
+                return false;
+            }
+            position += length;
+        }
+        return !data.empty();
+    }
+
+    std::optional<SequenceInfo> ParseSequenceInfo(std::span<const uint8_t> data) noexcept
+    {
+        // The NAL units, from 4-byte lengths or from start codes.
+        const bool annexB = !IsLengthPrefixed(data);
+        auto tryNal = [](std::span<const uint8_t> nal) -> std::optional<SequenceInfo> {
+            if (nal.size() < 3 || ((nal[0] >> 1) & 0x3F) != kSps)
+            {
+                return std::nullopt;
+            }
+            try
+            {
+                const std::vector<uint8_t> rbsp = ToRbsp(nal.subspan(2), 4096);
+                BitReader reader(rbsp);
+                uint32_t id = 0;
+                const Sps sps = ParseSps(reader, id);
+                SequenceInfo info;
+                info.width = sps.width - sps.cropLeft - sps.cropRight;
+                info.height = sps.height - sps.cropTop - sps.cropBottom;
+                info.bitDepth = sps.bitDepthLuma;
+                info.chromaFormatIdc = sps.chromaFormatIdc;
+                info.colour = sps.colour;
+                return info;
+            }
+            catch (...)
+            {
+                return std::nullopt;
+            }
+        };
+        size_t position = 0;
+        if (annexB)
+        {
+            while (position + 3 <= data.size())
+            {
+                // Find the next start code, then the one after it.
+                if (!(data[position] == 0 && data[position + 1] == 0 && data[position + 2] == 1))
+                {
+                    ++position;
+                    continue;
+                }
+                const size_t start = position + 3;
+                size_t end = start;
+                while (end + 3 <= data.size() && !(data[end] == 0 && data[end + 1] == 0 && data[end + 2] <= 1))
+                {
+                    ++end;
+                }
+                if (end + 3 > data.size())
+                {
+                    end = data.size();
+                }
+                if (auto info = tryNal(data.subspan(start, end - start)))
+                {
+                    return info;
+                }
+                position = end;
+            }
+            return std::nullopt;
+        }
+        while (data.size() - position >= 4)
+        {
+            const uint32_t length = (uint32_t{data[position]} << 24) | (uint32_t{data[position + 1]} << 16) |
+                                    (uint32_t{data[position + 2]} << 8) | data[position + 3];
+            position += 4;
+            if (length > data.size() - position)
+            {
+                return std::nullopt;
+            }
+            if (auto info = tryNal(data.subspan(position, length)))
+            {
+                return info;
+            }
+            position += length;
+        }
+        return std::nullopt;
+    }
 }

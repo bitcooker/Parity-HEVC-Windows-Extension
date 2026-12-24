@@ -20,7 +20,8 @@
     Path of parity.exe. Defaults to a build in the sibling Parity repository.
 
 .PARAMETER Set
-    Which pictures to make: those converted by Parity, those muxed by HeifMux, or all.
+    Which files to make: pictures converted by Parity, pictures muxed by HeifMux, the HEVC test videos,
+    or all.
 
 .EXAMPLE
     tools/New-TestImages.ps1
@@ -30,7 +31,7 @@
 param(
     [string] $Parity,
 
-    [ValidateSet('All', 'Parity', 'Muxed')]
+    [ValidateSet('All', 'Parity', 'Muxed', 'Video')]
     [string] $Set = 'All'
 )
 
@@ -42,7 +43,7 @@ if (-not $Parity) {
     $Parity = Get-ChildItem (Join-Path $repoRoot '..\Parity\build') -Recurse -Filter parity.exe -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 }
-if ($Set -ne 'Muxed' -and (-not $Parity -or -not (Test-Path $Parity))) {
+if ($Set -in 'All', 'Parity' -and (-not $Parity -or -not (Test-Path $Parity))) {
     throw 'parity.exe not found. Build the Parity repository or pass -Parity.'
 }
 if (-not (Get-Command magick -ErrorAction SilentlyContinue)) {
@@ -197,7 +198,7 @@ New-Item -ItemType Directory -Force -Path $work, $dataDir | Out-Null
 try {
     Push-Location $work
 
-    if ($Set -ne 'Muxed') {
+    if ($Set -in 'All', 'Parity') {
     # Small single-image pictures, one per EXIF orientation. The stored pixels are the displayed
     # picture transformed by the inverse of the orientation, so all of them display the same.
     New-Quadrants 96 64 'canonical.png'
@@ -228,7 +229,7 @@ try {
     Invoke-Native magick @('canonical.png', (Join-Path $dataDir 'not-hevc.avif'))
     }
 
-    if ($Set -ne 'Parity') {
+    if ($Set -in 'All', 'Muxed') {
         $red = @((0xDC * 257), (0x28 * 257), (0x28 * 257)); $green = @((0x28 * 257), (0xC8 * 257), (0x3C * 257))
         $blue = @((0x28 * 257), (0x3C * 257), (0xDC * 257)); $grey = @((0xF0 * 257), (0xF0 * 257), (0xF0 * 257))
         $quadrants = { param($x, $y) Get-Quadrant $x $y 96 64 $red $green $blue $grey }
@@ -266,6 +267,20 @@ try {
         ConvertTo-Hevc 'blue.ppm' 'blue.hevc' 'yuv420p' 'bt709' 'bt709' 'iec61966-2-1' 'bt709'
         Invoke-Native $heifMux @('--out', (Join-Path $dataDir 'multi.heic'), '--image', 'colour8.hevc', '--nclx', '1,13,1,1',
             '--image', 'blue.hevc', '--nclx', '1,13,1,1')
+    }
+    if ($Set -in 'All', 'Video') {
+        # Frame N is flat grey at luma 16 + 20 N (8-bit) or 64 + 80 N (10-bit), losslessly coded with
+        # B-frames, so decoders must reorder. MP4 for Media Foundation's source reader, raw for libde265.
+        $gop = 'log-level=error:lossless=1:bframes=3:keyint=10:min-keyint=10:scenecut=0'
+        Invoke-Native ffmpeg @('-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+            'color=c=black:s=64x48:r=10:d=1,format=yuv420p,geq=lum=16+20*N:cb=128:cr=128',
+            '-c:v', 'libx265', '-x265-params', $gop, '-tag:v', 'hvc1', (Join-Path $dataDir 'video-8bit.mp4'))
+        Invoke-Native ffmpeg @('-hide_banner', '-loglevel', 'error', '-y', '-i', (Join-Path $dataDir 'video-8bit.mp4'),
+            '-c:v', 'copy', '-bsf:v', 'hevc_mp4toannexb', '-f', 'hevc', (Join-Path $dataDir 'video-8bit.hevc'))
+        # 10-bit, with a size that is not a multiple of the coding block size (cropped by the decoder).
+        Invoke-Native ffmpeg @('-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+            'color=c=black:s=66x50:r=10:d=0.8,format=yuv420p10le,geq=lum=64+80*N:cb=512:cr=512',
+            '-c:v', 'libx265', '-x265-params', $gop, '-tag:v', 'hvc1', (Join-Path $dataDir 'video-10bit.mp4'))
     }
 }
 finally {

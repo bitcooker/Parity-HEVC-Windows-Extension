@@ -37,6 +37,7 @@
     <ClCompile Include="HardwareDecodingTests.cpp" />
     <ClCompile Include="HeifFileTests.cpp" />
     <ClCompile Include="HeifLibraryTests.cpp" />
+    <ClCompile Include="HevcDecoderTests.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="MetadataTests.cpp" />
     <ClCompile Include="ParallelTests.cpp" />
@@ -47,7 +48,7 @@
     <ClInclude Include="TestData.h" />
   </ItemGroup>
   <ItemGroup>
-    <CopyFileToFolders Include="..\data\*.heic;..\data\*.avif;..\data\*.icc">
+    <CopyFileToFolders Include="..\data\*.heic;..\data\*.avif;..\data\*.icc;..\data\*.mp4;..\data\*.hevc">
       <DestinationFolders>$(OutDir)testdata</DestinationFolders>
     </CopyFileToFolders>
   </ItemGroup>
@@ -58,9 +59,13 @@
     <ProjectReference Include="..\..\src\Common\Common.vcxproj">
       <Project>{4E2C5B9A-7D31-4F0E-9A6B-2C8D1E3F5A70}</Project>
     </ProjectReference>
-    <!-- Build order only: the tests load ParityHeif.dll at run time from the shared output folder. -->
+    <!-- Build order only: the tests load ParityHeif.dll and ParityHevc.dll at run time from the shared output folder. -->
     <ProjectReference Include="..\..\src\WicCodec\WicCodec.vcxproj">
       <Project>{8B1F0D6E-3A52-4C97-B4E8-5D2A9C7F1E03}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+    <ProjectReference Include="..\..\src\HevcDecoderMft\HevcDecoderMft.vcxproj">
+      <Project>{C3E8A1F4-6B92-4D57-8A13-F0B6D2E94C71}</Project>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
   </ItemGroup>

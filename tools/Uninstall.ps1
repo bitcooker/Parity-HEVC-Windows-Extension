@@ -2,13 +2,14 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Unregisters ParityHeif.dll and removes the installed files.
+    Unregisters ParityHeif.dll and ParityHevc.dll and removes the installed files.
 
 .DESCRIPTION
     Calls DllUnregisterServer through regsvr32, which removes the extension's own registry entries and
     restores the shell entries it replaced (saved under HKLM\SOFTWARE\Parity\HEVC Extension). If the
-    DLL is missing, the same is done directly. Files still loaded by a running process are deleted at
-    the next restart.
+    DLL is missing, the same is done directly. ParityHevc.dll's unregistration removes the Media
+    Foundation decoder and restores the user's preferred HEVC decoders. Files still loaded by a running
+    process are deleted at the next restart.
 
 .EXAMPLE
     tools/Uninstall.ps1
@@ -21,6 +22,42 @@ $installDir = Join-Path $env:ProgramFiles 'Parity HEVC Extension'
 $dll = Join-Path $installDir 'ParityHeif.dll'
 $decoderClsid = '{01A2A678-39F4-7F68-BF75-934BA23ECA9E}'
 $decoderCategory = '{7ED96837-96F0-4812-B211-F13C24117ED3}'
+
+$videoDll = Join-Path $installDir 'ParityHevc.dll'
+if (Test-Path $videoDll) {
+    $regsvr32 = Join-Path $env:SystemRoot 'System32\regsvr32.exe'
+    $process = Start-Process $regsvr32 -ArgumentList "/u /s `"$videoDll`"" -Wait -PassThru -NoNewWindow
+    if ($process.ExitCode -ne 0) {
+        throw "regsvr32 failed to unregister $videoDll (exit code $($process.ExitCode))."
+    }
+}
+else {
+    # The same steps as ParityHevc.dll's DllUnregisterServer.
+    $videoClsid = '{8E3A6C19-4D27-4B5E-9F08-2C71D4A6B953}'
+    $transforms = 'HKLM:\SOFTWARE\Classes\MediaFoundation\Transforms'
+    foreach ($key in "$transforms\$($videoClsid.Trim('{}'))",
+                     "$transforms\Categories\d6c02d4b-6833-45b4-971a-05a4b04bab91\$($videoClsid.Trim('{}'))",
+                     "HKLM:\SOFTWARE\Classes\CLSID\$videoClsid") {
+        if (Test-Path $key) {
+            Remove-Item $key -Recurse -Force
+        }
+    }
+    $preferred = 'HKCU:\Software\Classes\MediaFoundation\Transforms\Preferred'
+    $saved = 'HKCU:\Software\Parity\HEVC Extension\PreferredReplaced'
+    foreach ($subtype in '{43564548-0000-0010-8000-00AA00389B71}', '{46435648-0000-0010-8000-00AA00389B71}') {
+        $current = (Get-ItemProperty $preferred -Name $subtype -ErrorAction SilentlyContinue).$subtype
+        if ($current -eq $videoClsid) {
+            $previous = (Get-ItemProperty $saved -Name $subtype -ErrorAction SilentlyContinue).$subtype
+            if ($previous) {
+                Set-ItemProperty $preferred -Name $subtype -Value $previous
+            }
+            else {
+                Remove-ItemProperty $preferred -Name $subtype
+            }
+        }
+        Remove-ItemProperty $saved -Name $subtype -ErrorAction SilentlyContinue
+    }
+}
 
 if (Test-Path $dll) {
     $regsvr32 = Join-Path $env:SystemRoot 'System32\regsvr32.exe'

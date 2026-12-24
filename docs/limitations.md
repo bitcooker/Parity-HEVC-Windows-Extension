@@ -6,7 +6,7 @@
 |---|---|---|
 | Does the modern Photos app use a third-party WIC decoder for HEIC while Microsoft's HEIF Image Extension is installed? | Photos is the default viewer. | **Answered in phase 4: yes.** See findings. |
 | Which decoder does WIC choose when two match a file? | Decides whether Explorer and other apps use ours or Microsoft's failing one. | **Answered in phases 2 and 4.** See findings. |
-| Can a desktop-registered Media Foundation decoder serve packaged apps? | Paint decodes HEIC only with Microsoft's HEIF decoder, which needs an HEVC decoder in Media Foundation. | Open; phase 8 |
+| Can a desktop-registered Media Foundation decoder serve packaged apps? | Paint decodes HEIC only with Microsoft's HEIF decoder, which needs an HEVC decoder in Media Foundation. | **Answered in phase 8: yes**, with a per-user preference. See findings. |
 
 ## How apps choose a HEIC decoder (phase 4)
 
@@ -37,8 +37,36 @@ Consequences for the plan:
   is phase 8's first question.
 - WinRT apps that use `BitmapDecoder.CreateAsync(stream)` behave like Paint.
 
+## How Media Foundation picks an HEVC decoder (phase 8)
+
+Traced with a logging stub decoder and by intercepting `MFTEnumEx` in a process that runs
+Microsoft's HEIF decoder:
+
+- Media Foundation reads decoder registrations from HKLM only, and leaves out entries
+  that differ from what `MFTRegister` writes: an explicit `MFTFlags` value of 0 was
+  enough to hide one. So the decoder is registered with `MFTRegister`.
+- Video players find it without further steps: Windows' Media Player app (through its
+  playback host process) and desktop players such as PotPlayer created and configured it.
+- Microsoft's HEIF decoder enumerates with `MFT_ENUM_FLAG_SYNCMFT |
+  MFT_ENUM_FLAG_SORTANDFILTER_APPROVED_ONLY` for the subtypes `HEVC` and `HVCF`.
+  "Approved" admits Windows' and Microsoft Store codecs, third-party decoders with a merit
+  certified by Microsoft, and decoders on Media Foundation's preferred list. The
+  machine-wide preferred list (HKLM) is writable only by TrustedInstaller; the per-user
+  one, `HKCU\Software\Classes\MediaFoundation\Transforms\Preferred`, is honoured too. With
+  our decoder preferred there for `HEVC` and `HVCF`, Microsoft's HEIF decoder uses it,
+  also inside Paint.
+- Microsoft's HEIF decoder passes the parameter sets in `MF_MT_MPEG_SEQUENCE_HEADER`
+  (Annex B), one sample per tile with start codes, then drains.
+
 ## Known limitations
 
+- **Paint and Microsoft's HEIF decoder work only for the user who installed the
+  extension**, because the preferred-decoder entry is per user (`tools/Install.ps1` writes
+  it for the user running it). Other users can be added by running `regsvr32
+  "%ProgramFiles%\Parity HEVC Extension\ParityHevc.dll"` from their own elevated prompt.
+- **Video is decoded in software** (libde265, a few threads): fine for phone videos up to
+  1080p, slow for 4K. The GPU path (phase 6) handles single intra pictures only, not
+  video with references.
 - **Read-only until phases 9 and 10.** No HEIC encoding through WIC yet; Parity
   converts. The Photos app's "Save as" HEIC writes an empty (0-byte) file without an
   error message: Windows' built-in HEIF encoder needs Microsoft's HEVC encoder (phase
