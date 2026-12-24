@@ -14,6 +14,7 @@ metadata through COM interfaces. Shell features build on WIC.
 | Explorer details, search, sorting | Windows' photo property handler `{a38b883c-1682-497e-97b0-0a3a9e801682}`; it reads EXIF/XMP through WIC metadata | Registration only |
 | Photos app | Uses WIC; behaviour with two HEIF decoders installed is unknown (phase 4) | Maybe |
 | Video apps, Paint (through Microsoft's HEIF decoder) | A Media Foundation HEVC decoder (`IMFTransform`), `ParityHevc.dll` | Phase 8 |
+| Lossless rotation from Explorer | Context-menu commands for `.heic`, `.heif` and `.hif` running `ParityRotate.exe` | Phase 9 |
 
 This mirrors how the CopyTrans HEIC extension integrates (inspected on the reference
 machine), but reuses Windows' built-in property handler as well, so less of our code runs
@@ -192,6 +193,28 @@ with libde265 (`hevc::StreamDecoder` in Common), with references and B-frame reo
   registering user's preferred decoder for `HEVC` and `HVCF` (HKCU), which makes
   Microsoft's HEIF decoder use it (see [limitations.md](limitations.md)). Replaced
   preferences are saved and restored on unregistration.
+
+## Lossless rotation (ParityRotate.exe)
+
+Rotation edits metadata only: `RotateLossless` (`src/Common/HeifRotate`) rewrites the
+`meta` box so that the primary picture, its thumbnails and its auxiliary pictures (alpha,
+depth) get one more quarter turn. Existing `irot` and `imir` associations of those items
+are combined with the new turn into a single essential `irot` (and `imir` when the
+picture was mirrored), appended after the item's other properties as HEIF requires;
+property boxes are reused when identical. `ipma` widens to 15-bit indexes if needed, and
+`iloc` offsets of data after `meta` move by the size change. The coded data is copied
+unchanged. Files that cannot be updated safely are refused: a `moov` box, a crop (`clap`)
+after a transform, data overlapping `meta`, boxes too large for their size fields.
+
+`src/RotateTool` builds `ParityRotate.exe --right|--left|--half <files>`, a windowless
+program that reads a file, rotates it, checks that the result opens with the expected
+displayed size, writes it to a hidden temporary file in the same folder (flushed to disk)
+and swaps it in with `ReplaceFileW`, which keeps the original's attributes, security and
+creation time. Errors are shown in a message box and leave the original untouched.
+
+`ParityHeif.dll`'s registration adds the Explorer commands "Rotate right (lossless)" and
+"Rotate left (lossless)" under `SystemFileAssociations\<ext>\shell\ParityRotateRight` and
+`ParityRotateLeft`, running `ParityRotate.exe` from the DLL's folder.
 
 ## Registration
 

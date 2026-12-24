@@ -134,6 +134,11 @@ Can follow phase 4 directly; it does not depend on phases 5 to 8.
 - **Check:** rotating from Explorer saves; the result decodes rotated in our decoder and
   libheif; the HEVC data is byte-identical before and after; four rotations return to
   the original orientation; a failure part-way leaves the original intact.
+- **Status.** Built: `RotateLossless` in Common (27 unit tests), `ParityRotate.exe`, the
+  Explorer commands and their installation. On copies of the test pictures and the
+  photos, four right turns give pixel-identical decodes for all 23 files; one turn
+  matches the original rotated, within 1 level for 4:2:0 photos (chroma upsampling
+  rounding in the decoder). Open: the Explorer check after installation.
 
 ## Phase 10: Writing HEIC
 

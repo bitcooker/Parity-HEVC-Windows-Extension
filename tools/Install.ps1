@@ -39,7 +39,7 @@ foreach ($dllName in $dllNames) {
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 Get-ChildItem -Path $installDir -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
 
-foreach ($name in $dllNames + ($dllNames -replace '\.dll$', '.pdb')) {
+foreach ($name in $dllNames + ($dllNames -replace '\.dll$', '.pdb') + 'ParityRotate.exe', 'ParityRotate.pdb') {
     $target = Join-Path $installDir $name
     if (Test-Path $target) {
         try {

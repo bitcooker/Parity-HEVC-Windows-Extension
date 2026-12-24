@@ -74,6 +74,14 @@ else {
             Remove-Item $key -Recurse -Force
         }
     }
+    foreach ($extension in '.heic', '.heif', '.hif') {
+        foreach ($verb in 'ParityRotateRight', 'ParityRotateLeft') {
+            $key = "HKLM:\SOFTWARE\Classes\SystemFileAssociations\$extension\shell\$verb"
+            if (Test-Path $key) {
+                Remove-Item $key -Recurse -Force
+            }
+        }
+    }
 
     # Restore the shell entries DllRegisterServer replaced (the same steps as DllUnregisterServer).
     $state = 'HKLM:\SOFTWARE\Parity\HEVC Extension\Replaced'

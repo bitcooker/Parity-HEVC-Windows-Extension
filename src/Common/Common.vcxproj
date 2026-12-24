@@ -31,6 +31,7 @@
     <ClInclude Include="HeifError.h" />
     <ClInclude Include="HeifFile.h" />
     <ClInclude Include="HeifLibrary.h" />
+    <ClInclude Include="HeifRotate.h" />
     <ClInclude Include="HevcBitstream.h" />
     <ClInclude Include="HevcStreamDecoder.h" />
     <ClInclude Include="Metadata.h" />
@@ -47,6 +48,7 @@
     <ClCompile Include="HeifError.cpp" />
     <ClCompile Include="HeifFile.cpp" />
     <ClCompile Include="HeifLibrary.cpp" />
+    <ClCompile Include="HeifRotate.cpp" />
     <ClCompile Include="HevcBitstream.cpp" />
     <ClCompile Include="HevcStreamDecoder.cpp" />
     <ClCompile Include="Metadata.cpp" />

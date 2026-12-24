@@ -58,6 +58,7 @@ try
     const auto modulePath = wil::GetModuleFileNameW<std::wstring>(reinterpret_cast<HMODULE>(&__ImageBase));
     RETURN_IF_FAILED(parity::wic::RegisterDecoder(modulePath));
     RETURN_IF_FAILED(parity::wic::RegisterShellHandlers());
+    RETURN_IF_FAILED(parity::wic::RegisterRotateCommands(modulePath.substr(0, modulePath.find_last_of(L'\\') + 1)));
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return S_OK;
 }
@@ -65,8 +66,9 @@ CATCH_RETURN();
 
 STDAPI DllUnregisterServer()
 {
+    const HRESULT rotate = parity::wic::UnregisterRotateCommands();
     const HRESULT shell = parity::wic::UnregisterShellHandlers();
     const HRESULT decoder = parity::wic::UnregisterDecoder();
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
-    return FAILED(shell) ? shell : decoder;
+    return FAILED(shell) ? shell : FAILED(decoder) ? decoder : rotate;
 }

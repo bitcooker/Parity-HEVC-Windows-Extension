@@ -53,6 +53,7 @@
     <ClCompile Include="HeifDecoder.cpp" />
     <ClCompile Include="HeifFrame.cpp" />
     <ClCompile Include="Registration.cpp" />
+    <ClCompile Include="RotateCommands.cpp" />
     <ClCompile Include="ShellRegistration.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -65,6 +66,11 @@
   <ItemGroup>
     <ProjectReference Include="..\Common\Common.vcxproj">
       <Project>{4E2C5B9A-7D31-4F0E-9A6B-2C8D1E3F5A70}</Project>
+    </ProjectReference>
+    <!-- Build order only: the rotate commands run ParityRotate.exe from the same folder. -->
+    <ProjectReference Include="..\RotateTool\RotateTool.vcxproj">
+      <Project>{5D8B2F61-3C94-4E07-B1A8-9F2C6E4D7A35}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

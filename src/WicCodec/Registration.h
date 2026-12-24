@@ -20,4 +20,10 @@ namespace parity::wic
 
     // Restores what RegisterShellHandlers replaced, where the value is still the one it wrote.
     HRESULT UnregisterShellHandlers() noexcept;
+
+    // Adds "Rotate right/left (lossless)" to the context menu of .heic, .heif and .hif files, running
+    // ParityRotate.exe from 'moduleFolder' (ending in a backslash). The keys are the extension's own.
+    HRESULT RegisterRotateCommands(const std::wstring& moduleFolder) noexcept;
+
+    HRESULT UnregisterRotateCommands() noexcept;
 }
