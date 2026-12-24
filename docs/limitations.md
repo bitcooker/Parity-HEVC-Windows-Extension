@@ -67,6 +67,10 @@ Microsoft's HEIF decoder:
 - **Video is decoded in software** (libde265, a few threads): fine for phone videos up to
   1080p, slow for 4K. The GPU path (phase 6) handles single intra pictures only, not
   video with references.
+- **Paint is slower than the other viewers:** Microsoft's HEIF decoder sends a grid's
+  tiles to the video decoder one at a time, so a 12-megapixel iPhone photo takes about
+  2 s in Paint against 0.1 s through our WIC decoder. Using the GPU for those single
+  intra tiles would help.
 - **Read-only until phases 9 and 10.** No HEIC encoding through WIC yet; Parity
   converts. The Photos app's "Save as" HEIC writes an empty (0-byte) file without an
   error message: Windows' built-in HEIF encoder needs Microsoft's HEVC encoder (phase

@@ -103,6 +103,11 @@ in phase 4, before the optional work.
   visible to packaged Paint.
 - **Check:** HEVC videos play in Media Player; Microsoft's HEIF extension decodes photos;
   Paint opens HEIC.
+- **Done.** `ParityHevc.dll`, a software Media Foundation decoder (libde265). Media
+  Player plays HEVC video (1080p at about 40 frames per second while the machine was
+  busy), Microsoft's HEIF decoder decodes photos through it and Paint opens HEIC. Paint
+  needs a per-user preferred-decoder entry, which installation writes; how Media
+  Foundation picks decoders is in [limitations.md](limitations.md).
 
 ## Phase 9: Lossless rotation
 

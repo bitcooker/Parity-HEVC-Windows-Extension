@@ -118,6 +118,10 @@ namespace parity::hevc
         {
             return false;
         }
+        if (context_ == nullptr)
+        {
+            Create(); // after a drain
+        }
         // Lengths are checked first: length-prefixed data can start like a start code.
         if (!IsLengthPrefixed(data))
         {
@@ -153,6 +157,10 @@ namespace parity::hevc
 
     void StreamDecoder::Drain()
     {
+        if (context_ == nullptr)
+        {
+            return;
+        }
         // libde265 stays in end-of-stream mode after a flush (it would then skip reordering), so the
         // context is replaced once everything has come out; see Continue.
         (void)de265_flush_data(context_);
@@ -164,8 +172,7 @@ namespace parity::hevc
     {
         frames_.clear();
         draining_ = false;
-        Destroy();
-        Create();
+        Destroy(); // recreated by the next Push
     }
 
     std::optional<DecodedFrame> StreamDecoder::NextFrame()
@@ -214,10 +221,9 @@ namespace parity::hevc
         CollectPictures();
         if (draining_ && finished && frames_.size() < kMaxQueuedFrames)
         {
-            // Everything is out: start a fresh stream for the input after the drain.
+            // Everything is out. The next Push starts a fresh context; most drains end the stream.
             draining_ = false;
             Destroy();
-            Create();
         }
     }
 

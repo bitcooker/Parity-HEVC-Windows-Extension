@@ -33,8 +33,14 @@ namespace parity::mft
             return subtype == MFVideoFormat_NV12 || subtype == MFVideoFormat_P010;
         }
 
-        int DecoderThreads()
+        // Worker threads help large video pictures (tiles and wavefronts); for small ones, such as the
+        // 512 x 512 tiles Microsoft's HEIF decoder sends one per decoder, starting them costs more.
+        int DecoderThreads(uint32_t width, uint32_t height)
         {
+            if (uint64_t{width} * height <= 1024u * 1024u)
+            {
+                return 0;
+            }
             return static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 4u));
         }
 
@@ -583,7 +589,7 @@ namespace parity::mft
 
     void HevcDecoder::StartDecoder()
     {
-        decoder_ = std::make_unique<hevc::StreamDecoder>(DecoderThreads(), sequenceHeader_);
+        decoder_ = std::make_unique<hevc::StreamDecoder>(DecoderThreads(width_, height_), sequenceHeader_);
         discontinuity_ = true;
     }
 

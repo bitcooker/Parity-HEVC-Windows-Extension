@@ -14,7 +14,7 @@ HEVC decoder for Media Foundation (see [docs/limitations.md](docs/limitations.md
 
 ## Status
 
-Phases 1 to 6 done. `ParityHeif.dll` decodes HEIC files through WIC: single pictures and
+Phases 1 to 8 done (phase 7's long fuzzing run pending). `ParityHeif.dll` decodes HEIC files through WIC: single pictures and
 grids, with rotation, mirroring and cropping applied; 8- and 10-bit, alpha, HDR (PQ and
 HLG, tone-mapped to SDR), further pictures as frames; ICC and nclx colour handling. Large
 pictures are decoded on the GPU (Direct3D 11 Video), with libde265 as the fallback. It
