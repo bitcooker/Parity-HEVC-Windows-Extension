@@ -1,0 +1,61 @@
+# Parity HEVC Windows Extension
+
+Native HEIC/HEIF support for Windows, without Microsoft's *HEVC Video Extensions*.
+
+Once installed, Windows components and apps that read images through the Windows
+Imaging Component (WIC) can open HEIC photos: File Explorer thumbnails, previews and
+details, the classic Windows Photo Viewer, Paint, and other WIC-based programs.
+Whether the modern **Photos** app uses it is an open question, which an early phase
+answers (see [docs/limitations.md](docs/limitations.md)).
+
+> **Personal use only.** This project is built for use on the author's own computer.
+> It contains an HEVC decoder, and HEVC is covered by patents. Do not distribute
+> binaries. See [docs/legal.md](docs/legal.md).
+
+## Status
+
+Planning. Nothing is implemented yet. [docs/plan.md](docs/plan.md) lists the phases and
+the check that closes each one.
+
+## How it works
+
+```mermaid
+flowchart LR
+    apps["Explorer, Photo Viewer, Paint, ...<br/>(and possibly Photos)"] --> wic["Windows Imaging Component"]
+    wic --> codec["ParityHeif.dll<br/>WIC decoder + metadata"]
+    explorer["Explorer thumbnails and details"] --> builtin["Windows photo thumbnail and<br/>property handlers"] --> wic
+    codec --> libheif["libheif (HEIF container)"] --> hevc["HEVC decoding:<br/>libde265 (software)<br/>D3D11 video (GPU, later)"]
+```
+
+One COM DLL registers as a WIC decoder for `.heic`, `.heif` and `.hif`. Windows' own
+photo thumbnail and property handlers then work for HEIC through WIC, so Explorer needs
+no separate shell extension. Details: [docs/architecture.md](docs/architecture.md).
+
+## Documentation
+
+| Document | Content |
+|---|---|
+| [Requirements](docs/requirements.md) | What the extension must do, and the development and run-time environment |
+| [Architecture](docs/architecture.md) | Components, Windows integration points, data flow, threading |
+| [Plan](docs/plan.md) | Phases, deliverables and acceptance checks |
+| [Limitations](docs/limitations.md) | Known and expected limits, open questions, risks |
+| [Legal](docs/legal.md) | Licences and patents for personal use |
+| [Decision records](docs/adr/README.md) | Toolchain and design decisions |
+
+## Repository layout
+
+```
+src/Common/          shared code: HEIF reading, colour, pixel conversion, logging
+src/WicCodec/        ParityHeif.dll: WIC decoder, frame, metadata reader, registration
+src/HevcDecoderMft/  optional, later: HEVC Media Foundation decoder
+tests/UnitTests/     GoogleTest unit tests for src/Common and the codec classes
+tests/Integration/   scripts that decode sample files through WIC and the shell
+tools/               install, uninstall and diagnostic scripts
+samples/             local test images (not committed)
+docs/                documentation
+```
+
+## Building
+
+Not yet available. The toolchain is Visual Studio 2022 (MSVC, MSBuild), the Windows
+SDK, and vcpkg; see [docs/requirements.md](docs/requirements.md).
