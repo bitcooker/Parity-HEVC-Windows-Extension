@@ -10,7 +10,9 @@
 
 ## Known limitations
 
-- **Read-only.** No HEIC encoding through WIC; Parity converts.
+- **Read-only.** No HEIC encoding through WIC; Parity converts. Until phase 9, viewers
+  cannot save a rotation either: Photo Viewer reports that the rotation could not be
+  saved, and the file is left unchanged.
 - **x64 only.** 32-bit programs and ARM64 Windows are not served.
 - **HEVC only.** AVIF and other HEIF codecs are not included (Windows' AV1 extension
   handles AVIF).

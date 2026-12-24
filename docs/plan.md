@@ -82,3 +82,20 @@ in phase 4, before the optional work.
 - A Media Foundation HEVC decoder (`IMFTransform`) so that Microsoft's HEIF extension
   and video players work. Depends on the phase 4 findings about packaged apps.
 - **Check:** HEVC videos play in Media Player; Microsoft's HEIF extension decodes photos.
+
+## Phase 9: Lossless rotation
+
+Can follow phase 4 directly; it does not depend on phases 5 to 8.
+
+- Trace which WIC interfaces Photo Viewer (and Explorer's rotate command, if it uses
+  WIC) call to save a rotation; implement only those, likely a fast metadata encoder
+  (`IWICFastMetadataEncoder`) for HEIF.
+- Rotation and mirroring are stored by rewriting the primary picture's `irot` and `imir`
+  properties; the HEVC data is not touched, so nothing is recompressed. EXIF orientation
+  stays 1.
+- Safe writing: write a complete new file next to the original, then replace it
+  atomically (`ReplaceFileW`); keep timestamps; never leave a half-written file. Files
+  whose layout cannot be updated safely are refused rather than risked.
+- **Check:** rotating in Photo Viewer saves; the result decodes upright in our decoder,
+  in libheif and in Parity; the HEVC data is byte-identical before and after; repeated
+  rotation returns to the original; a failure part-way leaves the original intact.

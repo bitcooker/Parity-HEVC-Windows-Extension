@@ -20,6 +20,7 @@ Priorities: **M** must, **S** should, **C** could.
 | F12 | Additional pictures as extra WIC frames | C |
 | F13 | HEVC decoding for video apps (a Media Foundation decoder) | C |
 | F14 | Writing HEIC (WIC encoder) | Out of scope; Parity converts |
+| F15 | Save rotation and mirroring from viewers such as Photo Viewer, losslessly (HEIF transformation properties only, phase 9) | S |
 
 ## Quality requirements
 
