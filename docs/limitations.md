@@ -50,6 +50,13 @@ Behaviour worth knowing:
   thumbnail support as well (`0x1E`) makes WIC choose ours, verified with a test build.
   Both features are implemented in phase 3. Pattern position and container format GUID
   made no difference. Whether ours also wins against CopyTrans was not tested.
+- **Phase 2, Paint.** The Windows 11 Paint app (packaged) uses our decoder through WIC
+  for size, format and metadata (traced: it queries about 100 `System.*` properties and
+  gives up if `GetMetadataQueryReader` fails), but never calls `CopyPixels` on it. It
+  loads Media Foundation, so it most likely decodes the pixels with Microsoft's HEIF
+  decoder by its CLSID (as `Windows.Graphics.Imaging.BitmapDecoder.HeifDecoderId` does),
+  which bypasses WIC's decoder choice. The canvas stays white. This is the same question
+  as for the Photos app and moves to phase 4. The classic Photo Viewer works.
 
 ## Risks
 

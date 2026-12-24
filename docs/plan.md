@@ -32,8 +32,10 @@ in phase 4, before the optional work.
   format, `CopyPixels`, colour contexts).
 - Unit tests with generated HEIC files: single picture, grid, each orientation, ICC.
 - **Check:** iPhone, Samsung and Parity-made HEIC files (including 48-megapixel grids)
-  decode correctly through WIC in a test program, the classic Photo Viewer and Paint;
-  output matches libheif's reference decode.
+  decode correctly through WIC in a test program and the classic Photo Viewer; output
+  matches libheif's reference decode. (Paint, planned here, decodes pixels with
+  Microsoft's decoder directly and moved to phase 4; see
+  [limitations.md](limitations.md).)
 
 ## Phase 3: Explorer
 
@@ -45,8 +47,9 @@ in phase 4, before the optional work.
 
 ## Phase 4: Photos app
 
-- Find out which decoder the Photos app uses with both decoders installed, using ETW
-  traces and Process Monitor.
+- Find out which decoder the Photos app and Paint use with both decoders installed,
+  using ETW traces and Process Monitor. Both are packaged apps; Paint decodes pixels with
+  Microsoft's HEIF decoder even though WIC offers ours (phase 2 finding).
 - Try the options: WIC decoder ordering, registration values, and behaviour with
   Microsoft's HEIF extension disabled.
 - **Check:** a written result in [limitations.md](limitations.md): Photos works, works

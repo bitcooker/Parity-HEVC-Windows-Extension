@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include <wil/com.h>
 #include <wil/result.h>
 
 #include "ErrorHandling.h"
@@ -13,6 +14,45 @@ namespace parity::wic
         constexpr UINT kBytesPerPixel = 4;
         // HEIF carries no resolution; WIC's convention for unknown resolution is 96 DPI.
         constexpr double kDefaultDpi = 96.0;
+
+        // An enumerator over no metadata readers.
+        class EmptyEnumerator final
+            : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+                                                  IEnumUnknown,
+                                                  Microsoft::WRL::FtmBase>
+        {
+        public:
+            IFACEMETHODIMP Next(ULONG count, IUnknown** elements, ULONG* fetched) override
+            {
+                RETURN_HR_IF(E_INVALIDARG, count > 0 && elements == nullptr);
+                if (fetched != nullptr)
+                {
+                    *fetched = 0;
+                }
+                return count == 0 ? S_OK : S_FALSE;
+            }
+
+            IFACEMETHODIMP Skip(ULONG count) override
+            {
+                return count == 0 ? S_OK : S_FALSE;
+            }
+
+            IFACEMETHODIMP Reset() override
+            {
+                return S_OK;
+            }
+
+            IFACEMETHODIMP Clone(IEnumUnknown** clone) override
+            try
+            {
+                RETURN_HR_IF_NULL(E_INVALIDARG, clone);
+                auto result = Microsoft::WRL::Make<EmptyEnumerator>();
+                RETURN_IF_NULL_ALLOC(result);
+                *clone = result.Detach();
+                return S_OK;
+            }
+            PARITY_CATCH_RETURN();
+        };
     }
 
     HeifFrame::HeifFrame(std::shared_ptr<heif::HeifFile> file) noexcept : file_(std::move(file))
@@ -82,11 +122,14 @@ namespace parity::wic
     PARITY_CATCH_RETURN();
 
     IFACEMETHODIMP HeifFrame::GetMetadataQueryReader(IWICMetadataQueryReader** reader)
+    try
     {
         RETURN_HR_IF_NULL(E_INVALIDARG, reader);
         *reader = nullptr;
-        return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+        const auto factory = wil::CoCreateInstance<IWICComponentFactory>(CLSID_WICImagingFactory);
+        return factory->CreateQueryReaderFromBlockReader(static_cast<IWICMetadataBlockReader*>(this), reader);
     }
+    PARITY_CATCH_RETURN();
 
     IFACEMETHODIMP HeifFrame::GetColorContexts(UINT count, IWICColorContext** colorContexts, UINT* actualCount)
     {
@@ -107,4 +150,37 @@ namespace parity::wic
         *thumbnail = nullptr;
         return WINCODEC_ERR_CODECNOTHUMBNAIL;
     }
+
+    IFACEMETHODIMP HeifFrame::GetContainerFormat(GUID* containerFormat)
+    {
+        RETURN_HR_IF_NULL(E_INVALIDARG, containerFormat);
+        *containerFormat = GUID_ContainerFormatHeif;
+        return S_OK;
+    }
+
+    IFACEMETHODIMP HeifFrame::GetCount(UINT* count)
+    {
+        RETURN_HR_IF_NULL(E_INVALIDARG, count);
+        *count = 0;
+        return S_OK;
+    }
+
+    IFACEMETHODIMP HeifFrame::GetReaderByIndex(UINT /*index*/, IWICMetadataReader** reader)
+    {
+        RETURN_HR_IF_NULL(E_INVALIDARG, reader);
+        *reader = nullptr;
+        return E_INVALIDARG;
+    }
+
+    IFACEMETHODIMP HeifFrame::GetEnumerator(IEnumUnknown** enumerator)
+    try
+    {
+        RETURN_HR_IF_NULL(E_INVALIDARG, enumerator);
+        *enumerator = nullptr;
+        auto result = Microsoft::WRL::Make<EmptyEnumerator>();
+        RETURN_IF_NULL_ALLOC(result);
+        *enumerator = result.Detach();
+        return S_OK;
+    }
+    PARITY_CATCH_RETURN();
 }

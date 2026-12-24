@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <wincodec.h>
+#include <wincodecsdk.h>
 
 #include <cstring>
 #include <filesystem>
@@ -235,6 +236,28 @@ namespace
 
         UINT count = 7;
         ASSERT_HRESULT_SUCCEEDED(frame_->GetColorContexts(0, nullptr, &count));
+        EXPECT_EQ(count, 0u);
+    }
+
+    TEST_F(WicDecoding, ProvidesEmptyMetadataQueryReader)
+    {
+        Open(L"orientation-6.heic");
+
+        wil::com_ptr<IWICMetadataQueryReader> reader;
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetMetadataQueryReader(&reader));
+        GUID container{};
+        ASSERT_HRESULT_SUCCEEDED(reader->GetContainerFormat(&container));
+        EXPECT_EQ(container, GUID_ContainerFormatHeif);
+        wil::com_ptr<IEnumString> names;
+        ASSERT_HRESULT_SUCCEEDED(reader->GetEnumerator(&names));
+        wil::unique_cotaskmem_string name;
+        ULONG fetched = 0;
+        EXPECT_EQ(names->Next(1, &name, &fetched), S_FALSE);
+        EXPECT_EQ(fetched, 0u);
+
+        const auto blocks = frame_.query<IWICMetadataBlockReader>();
+        UINT count = 1;
+        ASSERT_HRESULT_SUCCEEDED(blocks->GetCount(&count));
         EXPECT_EQ(count, 0u);
     }
 
