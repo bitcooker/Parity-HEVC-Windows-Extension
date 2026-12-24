@@ -25,7 +25,8 @@ inside those hosts. The goal is the tooling Microsoft recommends for such compon
   baseline; static triplet `x64-windows-static-md`.
 - **Tests:** GoogleTest, which Visual Studio's Test Explorer supports directly.
 - **Hardening:** `/W4 /WX /permissive- /sdl /guard:cf /Qspectre`, CET shadow-stack
-  compatibility, AddressSanitizer builds for testing.
+  compatibility, AddressSanitizer builds for testing. `/Qspectre` is passed as a compiler
+  switch, so the optional Spectre-mitigated runtime libraries are not required.
 
 ## Alternatives considered
 

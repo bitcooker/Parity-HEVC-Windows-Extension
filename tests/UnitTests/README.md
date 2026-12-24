@@ -1,4 +1,10 @@
 # Unit tests
 
 GoogleTest tests for `src/Common` and the codec classes, using generated HEIC files.
-Run from Visual Studio's Test Explorer or the command line. Added in phase 1.
+Run from Visual Studio's Test Explorer, `tools/Build.ps1 -Test`, or
+`out\bin\x64\<Configuration>\UnitTests.exe`.
+
+The codec tests load `ParityHeif.dll` from the output folder without registering it.
+Registration tests redirect `HKEY_LOCAL_MACHINE` to a scratch key under
+`HKCU\Software\ParityHevcExtensionTests` (`RegOverridePredefKey`), so they need no
+administrator rights and leave the machine's registration untouched.

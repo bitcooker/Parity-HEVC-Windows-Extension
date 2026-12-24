@@ -1,0 +1,9 @@
+<Project>
+  <Import Project="$(VcpkgRoot)\scripts\buildsystems\msbuild\vcpkg.targets"
+          Condition="Exists('$(VcpkgRoot)\scripts\buildsystems\msbuild\vcpkg.targets')" />
+
+  <Target Name="ParityCheckVcpkg" BeforeTargets="PrepareForBuild"
+          Condition="!Exists('$(VcpkgRoot)\scripts\buildsystems\msbuild\vcpkg.targets')">
+    <Error Text="vcpkg was not found. Set VCPKG_ROOT, or install Visual Studio 2022 with the vcpkg component." />
+  </Target>
+</Project>

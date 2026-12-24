@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "parity-hevc-extension",
+  "version": "0.1.0",
+  "description": "HEIC/HEIF decoding for Windows through WIC, for personal use.",
+  "builtin-baseline": "34273689ed94ec73e3b1547ee4ba77e0ec039dec",
+  "dependencies": [
+    "gtest",
+    {
+      "name": "libheif",
+      "default-features": false,
+      "features": [
+        "libde265"
+      ]
+    },
+    "wil"
+  ]
+}

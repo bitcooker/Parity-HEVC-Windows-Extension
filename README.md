@@ -14,8 +14,10 @@ answers (see [docs/limitations.md](docs/limitations.md)).
 
 ## Status
 
-Planning. Nothing is implemented yet. [docs/plan.md](docs/plan.md) lists the phases and
-the check that closes each one.
+Phase 1, build skeleton. The solution builds and `ParityHeif.dll` registers as a WIC
+decoder, but it does not decode yet: it declines every file, so WIC keeps using the other
+installed decoders. [docs/plan.md](docs/plan.md) lists the phases and the check that
+closes each one.
 
 ## How it works
 
@@ -57,5 +59,25 @@ docs/                documentation
 
 ## Building
 
-Not yet available. The toolchain is Visual Studio 2022 (MSVC, MSBuild), the Windows
-SDK, and vcpkg; see [docs/requirements.md](docs/requirements.md).
+Requires Visual Studio 2022 or Build Tools 2022 (17.10 or later) with the *Desktop
+development with C++* workload, the Windows SDK, and PowerShell 7; see
+[docs/requirements.md](docs/requirements.md).
+
+```powershell
+tools/Build.ps1 -Test            # Release build and unit tests
+tools/Build.ps1 -Configuration Debug
+```
+
+The first build installs libheif, libde265, WIL and GoogleTest through vcpkg (manifest
+[vcpkg.json](vcpkg.json)), which takes several minutes. vcpkg is taken from `VCPKG_ROOT`,
+or else the copy bundled with Visual Studio. Output goes to `out\bin\x64\<Configuration>`.
+The solution `ParityHevcExtension.sln` also opens in Visual Studio.
+
+Install, check and remove (from an elevated PowerShell 7):
+
+```powershell
+tools/Install.ps1                # copy to %ProgramFiles%\Parity HEVC Extension, register
+tools/Show-WicDecoders.ps1       # list HEIF decoders as WIC sees them
+tools/Show-WicDecoders.ps1 photo.heic   # which decoder WIC picks for a file
+tools/Uninstall.ps1
+```

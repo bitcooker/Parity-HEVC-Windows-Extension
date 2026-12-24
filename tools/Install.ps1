@@ -1,0 +1,62 @@
+#Requires -Version 7
+#Requires -RunAsAdministrator
+<#
+.SYNOPSIS
+    Installs ParityHeif.dll for all users and registers it as a WIC decoder.
+
+.DESCRIPTION
+    Copies the DLL (and its PDB, for debugging inside host processes) to
+    "%ProgramFiles%\Parity HEVC Extension" and registers it with regsvr32. A DLL that is still loaded
+    by a running process (Explorer, a viewer) cannot be overwritten; it is renamed and removed by the
+    next install, and processes that had it loaded keep using the old code until they restart.
+
+.EXAMPLE
+    tools/Install.ps1
+    tools/Install.ps1 -Configuration Debug
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('Debug', 'Release')]
+    [string] $Configuration = 'Release'
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path $PSScriptRoot -Parent
+$buildDir = Join-Path $repoRoot "out\bin\x64\$Configuration"
+$installDir = Join-Path $env:ProgramFiles 'Parity HEVC Extension'
+$dllName = 'ParityHeif.dll'
+
+$source = Join-Path $buildDir $dllName
+if (-not (Test-Path $source)) {
+    throw "$source not found. Build it first: tools/Build.ps1 -Configuration $Configuration"
+}
+
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+Get-ChildItem -Path $installDir -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+
+foreach ($name in $dllName, 'ParityHeif.pdb') {
+    $target = Join-Path $installDir $name
+    if (Test-Path $target) {
+        try {
+            Remove-Item $target -Force
+        }
+        catch {
+            Move-Item $target "$target.$(Get-Date -Format 'yyyyMMddHHmmss').old"
+            Write-Warning "$name was in use and has been renamed. Restart programs that use it (for example Explorer) to load the new version."
+        }
+    }
+    $file = Join-Path $buildDir $name
+    if (Test-Path $file) {
+        Copy-Item $file $target
+    }
+}
+
+$dll = Join-Path $installDir $dllName
+$regsvr32 = Join-Path $env:SystemRoot 'System32\regsvr32.exe'
+$process = Start-Process $regsvr32 -ArgumentList "/s `"$dll`"" -Wait -PassThru -NoNewWindow
+if ($process.ExitCode -ne 0) {
+    throw "regsvr32 failed to register $dll (exit code $($process.ExitCode))."
+}
+
+Write-Host "Installed and registered $dll"
+Write-Host 'Check with: tools/Show-WicDecoders.ps1'
