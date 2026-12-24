@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -7,6 +9,7 @@
 
 #include "Common/HeifError.h"
 #include "Common/HeifFile.h"
+#include "Common/Scaling.h"
 #include "TestData.h"
 
 namespace
@@ -46,6 +49,38 @@ namespace
     }
 
     INSTANTIATE_TEST_SUITE_P(HeifFile, Orientation, testing::Range(1, 9));
+
+    TEST(HeifFile, DecodesDownscaledLikeFullDecodeThenDownscale)
+    {
+        for (const auto* name : {L"grid.heic", L"odd-size.heic", L"orientation-6.heic", L"orientation-7.heic", L"icc.heic"})
+        {
+            const auto file = HeifFile::Open(TestFileStream(name).get());
+            const uint32_t width = file->Width() / 3;
+            const uint32_t height = file->Height() / 3;
+
+            const auto reduced = file->DecodeDownscaled(width, height);
+            ASSERT_TRUE(reduced) << name;
+            const auto reference = parity::heif::Downscale(*file->Decode(), width, height);
+
+            ASSERT_EQ(reduced->width, width);
+            ASSERT_EQ(reduced->height, height);
+            uint64_t total = 0;
+            uint64_t visible = 0;
+            for (size_t i = 0; i < reference.pixels.size(); ++i)
+            {
+                const int difference = std::abs(int(reduced->pixels[i]) - int(reference.pixels[i]));
+                total += difference;
+                visible += difference > 8;
+            }
+            // Shrinking before rather than after the colour conversion differs by rounding, and at sharp
+            // edges between saturated colours, where 4:2:0 chroma is averaged and clipped differently.
+            const double mean = double(total) / reference.pixels.size();
+            const double visibleShare = double(visible) / reference.pixels.size();
+            EXPECT_LT(mean, 1.5) << name;
+            EXPECT_LT(visibleShare, 0.05) << name; // edges are a large share of these small pictures
+            ExpectQuadrants(reduced->pixels.data(), reduced->stride, width, height);
+        }
+    }
 
     TEST(HeifFile, DecodesGridPictureIncludingPartialEdgeTiles)
     {

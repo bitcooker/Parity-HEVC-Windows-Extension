@@ -69,6 +69,8 @@ thin COM layer: it translates WIC calls into `Common` calls, and exceptions into
 4. **Pixels.** `CopyPixels` decodes on first use and caches the result in the decoder,
    shared by its frames; later calls copy the requested rectangle. libheif decodes grid
    tiles in parallel and converts YCbCr to RGB using the picture's matrix coefficients.
+   A picture coded as one HEVC image (older Samsung phones store 37 megapixels that way)
+   is decoded with libde265's own threads instead, about 3.5 times faster.
 5. **Orientation.** HEIF transformations are part of the picture and are always applied.
    The EXIF orientation exposed through metadata is reported as 1 (upright), so viewers
    do not rotate a second time.
@@ -77,9 +79,19 @@ thin COM layer: it translates WIC calls into `Common` calls, and exceptions into
    BT.709 (Display P3, BT.2020) is converted to sRGB while decoding (`GamutConverter`:
    linearise, 3 x 3 matrix with Bradford white-point adaptation, clip, sRGB encode).
    libheif itself does not convert primaries.
-7. **Fast path.** `IWICBitmapSourceTransform::CopyPixels` with a smaller size uses the
-   HEIF thumbnail when it is large enough, otherwise decodes and scales. Explorer
-   thumbnails use this.
+7. **Metadata.** The frame's `IWICMetadataBlockReader` exposes the EXIF data as an IFD
+   block (`/ifd/...`, loaded like a TIFF IFD) and the XMP packet as an XMP block
+   (`/xmp/...`), as Microsoft's HEIF decoder does. WIC builds the query reader from it,
+   and its photo metadata policy maps `System.Photo.*` and `System.GPS.*` to these paths,
+   which is what Explorer's Details columns and search read. Orientation is set to 1 in
+   both blocks before WIC sees them.
+8. **Thumbnails and scaled decoding.** `IWICBitmapSourceTransform::CopyPixels` with a
+   smaller size, which WIC's scaler and Explorer's thumbnails use, takes the first that
+   applies: the embedded HEIF thumbnail if it is at least as large and has the same
+   shape; an already decoded full picture; for reductions to half size or less, a decode
+   to YCbCr whose planes are box-filtered to the target size before the conversion to
+   RGB, saving most of the conversion; otherwise a full decode, box-filtered.
+   `GetThumbnail` returns the embedded thumbnail.
 
 ## Threading and lifetime
 
@@ -104,12 +116,17 @@ libde265.
 - `CLSID\{ParityHeifDecoder}` with `InprocServer32` (`ThreadingModel=Both`), the WIC
   values (`FriendlyName`, `Author`, `ContainerFormat`, `Formats`, `FileExtensions`,
   `MimeTypes`, `Patterns`) and membership of the WIC decoder category.
-- `SystemFileAssociations\.heic`, `.heif` and `.hif`: thumbnail and property handlers
-  pointing at Windows' built-in handlers, only where none are registered.
+- For `.heic`, `.heif` and `.hif`: Windows' photo thumbnail provider under
+  `SystemFileAssociations\<ext>\ShellEx`, Windows' photo property handler under
+  `PropertySystem\PropertyHandlers\<ext>`, and `PerceivedType=image`. These are written
+  only where the value is missing or names a COM class that is no longer registered (an
+  uninstalled product's handler, as CopyTrans leaves for `.heif`); another working
+  handler is left alone. Explorer's preview pane shows images from their thumbnails.
 
-Values that existed before are saved under the extension's own key and restored on
-uninstall. `tools/Install.ps1` copies the DLL to `%ProgramFiles%\Parity HEVC Extension`
-and registers it with `regsvr32`.
+What these values replaced is saved under `HKLM\SOFTWARE\Parity\HEVC Extension` and
+restored on uninstall, but only where the value is still the one the extension wrote.
+`tools/Install.ps1` copies the DLL to `%ProgramFiles%\Parity HEVC Extension` and
+registers it with `regsvr32`.
 
 MSIX packaging is not used for the codec: MSIX has no extension point for WIC decoders.
 A sparse package could add a Windows 11 context-menu entry later.

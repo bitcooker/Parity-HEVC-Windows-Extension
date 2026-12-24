@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <shlobj.h>
 
 #include <string>
 
@@ -41,11 +42,17 @@ STDAPI DllRegisterServer()
 try
 {
     const auto modulePath = wil::GetModuleFileNameW<std::wstring>(reinterpret_cast<HMODULE>(&__ImageBase));
-    return parity::wic::RegisterDecoder(modulePath);
+    RETURN_IF_FAILED(parity::wic::RegisterDecoder(modulePath));
+    RETURN_IF_FAILED(parity::wic::RegisterShellHandlers());
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    return S_OK;
 }
 CATCH_RETURN();
 
 STDAPI DllUnregisterServer()
 {
-    return parity::wic::UnregisterDecoder();
+    const HRESULT shell = parity::wic::UnregisterShellHandlers();
+    const HRESULT decoder = parity::wic::UnregisterDecoder();
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    return FAILED(shell) ? shell : decoder;
 }

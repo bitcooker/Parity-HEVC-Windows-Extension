@@ -11,4 +11,13 @@ namespace parity::wic
 
     // Removes everything RegisterDecoder wrote. Succeeds when nothing is registered.
     HRESULT UnregisterDecoder() noexcept;
+
+    // Points .heic, .heif and .hif at Windows' photo thumbnail provider and photo property handler,
+    // which work through WIC, and marks them as images. Only missing values, and values naming a COM
+    // class that is no longer registered, are written; what they replace is saved under
+    // HKLM\SOFTWARE\Parity\HEVC Extension.
+    HRESULT RegisterShellHandlers() noexcept;
+
+    // Restores what RegisterShellHandlers replaced, where the value is still the one it wrote.
+    HRESULT UnregisterShellHandlers() noexcept;
 }

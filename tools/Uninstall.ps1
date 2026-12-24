@@ -5,9 +5,10 @@
     Unregisters ParityHeif.dll and removes the installed files.
 
 .DESCRIPTION
-    Calls DllUnregisterServer through regsvr32, which removes only the extension's own registry
-    entries. If the DLL is missing, the entries are removed directly. Files still loaded by a running
-    process are deleted at the next restart.
+    Calls DllUnregisterServer through regsvr32, which removes the extension's own registry entries and
+    restores the shell entries it replaced (saved under HKLM\SOFTWARE\Parity\HEVC Extension). If the
+    DLL is missing, the same is done directly. Files still loaded by a running process are deleted at
+    the next restart.
 
 .EXAMPLE
     tools/Uninstall.ps1
@@ -33,6 +34,34 @@ else {
     foreach ($key in "HKLM:\SOFTWARE\Classes\CLSID\$decoderCategory\Instance\$decoderClsid",
                      "HKLM:\SOFTWARE\Classes\CLSID\$decoderClsid") {
         if (Test-Path $key) {
+            Remove-Item $key -Recurse -Force
+        }
+    }
+
+    # Restore the shell entries DllRegisterServer replaced (the same steps as DllUnregisterServer).
+    $state = 'HKLM:\SOFTWARE\Parity\HEVC Extension\Replaced'
+    foreach ($record in Get-ChildItem $state -ErrorAction SilentlyContinue) {
+        $path = "HKLM:\$($record.GetValue('Key'))"
+        $name = $record.GetValue('Value')
+        $name = if ($name) { $name } else { '(default)' }
+        $current = (Get-ItemProperty $path -Name $name -ErrorAction SilentlyContinue).$name
+        if ($current -and $current -eq $record.GetValue('Written')) {
+            $previous = $record.GetValue('Previous')
+            if ($null -ne $previous) {
+                Set-ItemProperty $path -Name $name -Value $previous
+            }
+            else {
+                Remove-ItemProperty $path -Name $name
+            }
+        }
+        $item = Get-Item $path -ErrorAction SilentlyContinue
+        if ($record.GetValue('KeyCreated') -eq 1 -and $item -and $item.ValueCount -eq 0 -and $item.SubKeyCount -eq 0) {
+            Remove-Item $path
+        }
+    }
+    foreach ($key in $state, 'HKLM:\SOFTWARE\Parity\HEVC Extension', 'HKLM:\SOFTWARE\Parity') {
+        $item = Get-Item $key -ErrorAction SilentlyContinue
+        if ($item -and ($key -eq $state -or ($item.ValueCount -eq 0 -and $item.SubKeyCount -eq 0))) {
             Remove-Item $key -Recurse -Force
         }
     }

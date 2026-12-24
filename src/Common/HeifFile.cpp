@@ -2,13 +2,18 @@
 
 #include <algorithm>
 #include <array>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 
 #include <libheif/heif.h>
 #include <libheif/heif_items.h>
+#include <libheif/heif_metadata.h>
 
 #include "HeifError.h"
+#include "Metadata.h"
+#include "Parallel.h"
+#include "Scaling.h"
 #include "StreamReader.h"
 
 namespace parity::heif
@@ -106,6 +111,10 @@ namespace parity::heif
 
     HeifFile::~HeifFile()
     {
+        if (thumbnail_ != nullptr)
+        {
+            heif_image_handle_release(thumbnail_);
+        }
         if (primary_ != nullptr)
         {
             heif_image_handle_release(primary_);
@@ -161,6 +170,7 @@ namespace parity::heif
             throw Error(ErrorKind::NotHevcHeif, "the primary picture is not HEVC-coded");
         }
         file->Check(heif_context_get_primary_image_handle(file->context_, &file->primary_));
+        file->primaryIsGrid_ = heif_item_get_item_type(file->context_, primaryId) == heif_item_type_grid;
 
         const int width = heif_image_handle_get_width(file->primary_);
         const int height = heif_image_handle_get_height(file->primary_);
@@ -176,6 +186,8 @@ namespace parity::heif
         file->height_ = static_cast<uint32_t>(height);
 
         file->ReadColourInformation();
+        file->ReadMetadata(limits.maxMetadataBytes);
+        file->FindThumbnail();
         return file;
     }
 
@@ -217,14 +229,113 @@ namespace parity::heif
         heif_nclx_color_profile_free(nclx);
     }
 
+    void HeifFile::ReadMetadata(size_t maxBytes)
+    {
+        const int count = heif_image_handle_get_number_of_metadata_blocks(primary_, nullptr);
+        if (count <= 0)
+        {
+            return;
+        }
+        std::vector<heif_item_id> ids(static_cast<size_t>(std::min(count, 64)));
+        const int listed = heif_image_handle_get_list_of_metadata_block_IDs(primary_, nullptr, ids.data(),
+                                                                           static_cast<int>(ids.size()));
+        for (int index = 0; index < listed; ++index)
+        {
+            const heif_item_id id = ids[static_cast<size_t>(index)];
+            const std::string_view type = heif_image_handle_get_metadata_type(primary_, id);
+            const char* contentType = heif_image_handle_get_metadata_content_type(primary_, id);
+            const bool isExif = type == "Exif";
+            const bool isXmp = type == "mime" && contentType != nullptr &&
+                               std::string_view(contentType) == "application/rdf+xml";
+            if ((isExif && !exif_.empty()) || (isXmp && !xmp_.empty()) || (!isExif && !isXmp))
+            {
+                continue;
+            }
+            const size_t size = heif_image_handle_get_metadata_size(primary_, id);
+            if (size == 0 || size > maxBytes)
+            {
+                continue;
+            }
+            std::vector<uint8_t> data(size);
+            if (heif_image_handle_get_metadata(primary_, id, data.data()).code != heif_error_Ok)
+            {
+                continue;
+            }
+            if (isExif)
+            {
+                const auto tiff = TiffFromExifItem(data);
+                exif_.assign(tiff.begin(), tiff.end());
+                NormalizeExifOrientation(exif_);
+            }
+            else
+            {
+                std::string text(data.begin(), data.end());
+                NormalizeXmpOrientation(text);
+                xmp_.assign(text.begin(), text.end());
+            }
+        }
+    }
+
+    void HeifFile::FindThumbnail()
+    {
+        std::array<heif_item_id, 8> ids{};
+        const int count = heif_image_handle_get_list_of_thumbnail_IDs(primary_, ids.data(), static_cast<int>(ids.size()));
+        for (int index = 0; index < count; ++index)
+        {
+            heif_image_handle* handle = nullptr;
+            if (heif_image_handle_get_thumbnail(primary_, ids[static_cast<size_t>(index)], &handle).code != heif_error_Ok)
+            {
+                continue;
+            }
+            const int width = heif_image_handle_get_width(handle);
+            const int height = heif_image_handle_get_height(handle);
+            if (width > 0 && height > 0 && width <= static_cast<int>(width_) && height <= static_cast<int>(height_) &&
+                static_cast<uint32_t>(width) * static_cast<uint32_t>(height) > thumbnailWidth_ * thumbnailHeight_)
+            {
+                if (thumbnail_ != nullptr)
+                {
+                    heif_image_handle_release(thumbnail_);
+                }
+                thumbnail_ = handle;
+                thumbnailWidth_ = static_cast<uint32_t>(width);
+                thumbnailHeight_ = static_cast<uint32_t>(height);
+            }
+            else
+            {
+                heif_image_handle_release(handle);
+            }
+        }
+    }
+
     std::shared_ptr<const Picture> HeifFile::Decode()
     {
         const std::lock_guard lock(mutex_);
-        if (picture_)
+        if (!picture_)
         {
-            return picture_;
+            // A grid's tiles are decoded in parallel by libheif. A single coded picture (older Samsung
+            // phones store 37 megapixels as one) is only parallel inside libde265, about 3.5 times faster.
+            picture_ = DecodeHandle(primary_, width_, height_, primaryIsGrid_ ? 1 : DecodingThreads());
         }
+        return picture_;
+    }
 
+    std::shared_ptr<const Picture> HeifFile::DecodeThumbnail()
+    {
+        const std::lock_guard lock(mutex_);
+        if (thumbnail_ == nullptr)
+        {
+            throw Error(ErrorKind::Unsupported, "no thumbnail");
+        }
+        if (!thumbnailPicture_)
+        {
+            thumbnailPicture_ = DecodeHandle(thumbnail_, thumbnailWidth_, thumbnailHeight_, 1);
+        }
+        return thumbnailPicture_;
+    }
+
+    std::shared_ptr<const Picture> HeifFile::DecodeHandle(heif_image_handle* handle, uint32_t width, uint32_t height,
+                                                          int codecThreads)
+    {
         const std::unique_ptr<heif_decoding_options, decltype(&heif_decoding_options_free)> options(
             heif_decoding_options_alloc(), &heif_decoding_options_free);
         if (!options)
@@ -232,9 +343,10 @@ namespace parity::heif
             throw Error(ErrorKind::OutOfMemory, "heif_decoding_options_alloc failed");
         }
         options->convert_hdr_to_8bit = 1;
+        options->num_codec_threads = codecThreads;
 
         heif_image* decoded = nullptr;
-        Check(heif_decode_image(primary_, &decoded, heif_colorspace_RGB, heif_chroma_interleaved_RGB, options.get()));
+        Check(heif_decode_image(handle, &decoded, heif_colorspace_RGB, heif_chroma_interleaved_RGB, options.get()));
         const std::unique_ptr<heif_image, decltype(&heif_image_release)> image(decoded, &heif_image_release);
 
         size_t sourceStride = 0;
@@ -249,39 +361,177 @@ namespace parity::heif
         // The size reported before decoding is what WIC callers allocate for. If the decoded picture
         // differs (malformed files), copy the overlap and leave the rest black.
         auto picture = std::make_shared<Picture>();
-        picture->width = width_;
-        picture->height = height_;
-        picture->stride = size_t(width_) * 4;
-        picture->pixels.resize(picture->stride * height_);
+        picture->width = width;
+        picture->height = height;
+        picture->stride = size_t(width) * 4;
+        picture->pixels.resize(picture->stride * height);
 
-        const uint32_t copyWidth = std::min(width_, static_cast<uint32_t>(decodedWidth));
-        const uint32_t copyHeight = std::min(height_, static_cast<uint32_t>(decodedHeight));
-        for (uint32_t y = 0; y < height_; ++y)
-        {
-            uint8_t* target = picture->pixels.data() + y * picture->stride;
-            const uint32_t width = y < copyHeight ? copyWidth : 0;
-            if (width > 0)
+        const uint32_t copyWidth = std::min(width, static_cast<uint32_t>(decodedWidth));
+        const uint32_t copyHeight = std::min(height, static_cast<uint32_t>(decodedHeight));
+        ForEachRowBand(height, picture->pixels.size(), [&](uint32_t firstRow, uint32_t lastRow) {
+            for (uint32_t y = firstRow; y < lastRow; ++y)
             {
-                const uint8_t* row = source + y * sourceStride;
-                for (uint32_t x = 0; x < width; ++x)
+                uint8_t* target = picture->pixels.data() + y * picture->stride;
+                const uint32_t rowWidth = y < copyHeight ? copyWidth : 0;
+                if (rowWidth > 0)
                 {
-                    target[x * 4 + 0] = row[x * 3 + 2];
-                    target[x * 4 + 1] = row[x * 3 + 1];
-                    target[x * 4 + 2] = row[x * 3 + 0];
+                    const uint8_t* row = source + y * sourceStride;
+                    for (uint32_t x = 0; x < rowWidth; ++x)
+                    {
+                        target[x * 4 + 0] = row[x * 3 + 2];
+                        target[x * 4 + 1] = row[x * 3 + 1];
+                        target[x * 4 + 2] = row[x * 3 + 0];
+                        target[x * 4 + 3] = 0xFF;
+                    }
+                }
+                for (uint32_t x = rowWidth; x < width; ++x)
+                {
                     target[x * 4 + 3] = 0xFF;
                 }
+                if (gamutConverter_)
+                {
+                    gamutConverter_->ConvertBgrx(target, width);
+                }
             }
-            for (uint32_t x = width; x < width_; ++x)
+        });
+        return picture;
+    }
+
+    bool HeifFile::IsDecoded()
+    {
+        const std::lock_guard lock(mutex_);
+        return picture_ != nullptr;
+    }
+
+    std::optional<Picture> HeifFile::DecodeDownscaled(uint32_t width, uint32_t height)
+    {
+        const std::lock_guard lock(mutex_);
+        const std::unique_ptr<heif_decoding_options, decltype(&heif_decoding_options_free)> options(
+            heif_decoding_options_alloc(), &heif_decoding_options_free);
+        if (!options)
+        {
+            throw Error(ErrorKind::OutOfMemory, "heif_decoding_options_alloc failed");
+        }
+        options->num_codec_threads = primaryIsGrid_ ? 1 : DecodingThreads();
+
+        // The coded colour space, with transformations applied.
+        heif_image* decoded = nullptr;
+        Check(heif_decode_image(primary_, &decoded, heif_colorspace_undefined, heif_chroma_undefined, options.get()));
+        const std::unique_ptr<heif_image, decltype(&heif_image_release)> image(decoded, &heif_image_release);
+
+        const heif_chroma chroma = heif_image_get_chroma_format(image.get());
+        if (heif_image_get_colorspace(image.get()) != heif_colorspace_YCbCr ||
+            (chroma != heif_chroma_420 && chroma != heif_chroma_422 && chroma != heif_chroma_444))
+        {
+            return std::nullopt;
+        }
+        for (const heif_channel channel : {heif_channel_Y, heif_channel_Cb, heif_channel_Cr})
+        {
+            if (heif_image_get_bits_per_pixel_range(image.get(), channel) != 8)
             {
-                target[x * 4 + 3] = 0xFF;
-            }
-            if (gamutConverter_)
-            {
-                gamutConverter_->ConvertBgrx(target, width_);
+                return std::nullopt;
             }
         }
+        const int lumaWidth = heif_image_get_width(image.get(), heif_channel_Y);
+        const int lumaHeight = heif_image_get_height(image.get(), heif_channel_Y);
+        if (lumaWidth != static_cast<int>(width_) || lumaHeight != static_cast<int>(height_) || width > width_ ||
+            height > height_ || width == 0 || height == 0)
+        {
+            return std::nullopt;
+        }
 
-        picture_ = std::move(picture);
-        return picture_;
+        // Matrix coefficients as libheif's own YCbCr-to-RGB conversion uses them: unspecified and
+        // unknown matrices are BT.601.
+        int matrix = heif_matrix_coefficients_unspecified;
+        bool fullRange = true;
+        heif_color_profile_nclx* nclx = nullptr;
+        if (heif_image_get_nclx_color_profile(image.get(), &nclx).code == heif_error_Ok && nclx != nullptr)
+        {
+            matrix = nclx->matrix_coefficients;
+            fullRange = nclx->full_range_flag != 0;
+        }
+        heif_nclx_color_profile_free(nclx);
+        float kr = 0.299f;
+        float kb = 0.114f;
+        switch (matrix)
+        {
+        case 1:
+            kr = 0.2126f;
+            kb = 0.0722f;
+            break;
+        case 4:
+            kr = 0.30f;
+            kb = 0.11f;
+            break;
+        case 7:
+            kr = 0.212f;
+            kb = 0.087f;
+            break;
+        case 9:
+        case 10:
+            kr = 0.2627f;
+            kb = 0.0593f;
+            break;
+        case 0:  // identity (RGB in YCbCr planes)
+        case 8:  // YCgCo
+        case 11: // SMPTE ST 2085
+        case 12: // chromaticity-derived
+        case 13:
+        case 14: // ICtCp
+            return std::nullopt;
+        default:
+            break;
+        }
+
+        // Shrink all three planes to the target size; chroma planes are smaller for 4:2:0 and 4:2:2.
+        std::array<std::vector<uint8_t>, 3> planes;
+        const std::array channels{heif_channel_Y, heif_channel_Cb, heif_channel_Cr};
+        for (size_t index = 0; index < planes.size(); ++index)
+        {
+            size_t stride = 0;
+            const uint8_t* plane = heif_image_get_plane_readonly2(image.get(), channels[index], &stride);
+            const int planeWidth = heif_image_get_width(image.get(), channels[index]);
+            const int planeHeight = heif_image_get_height(image.get(), channels[index]);
+            if (plane == nullptr || planeWidth <= 0 || planeHeight <= 0 || stride < static_cast<size_t>(planeWidth))
+            {
+                throw Error(ErrorKind::InvalidData, "decoding produced no pixels");
+            }
+            planes[index].resize(size_t{width} * height);
+            DownscalePlane(plane, stride, static_cast<uint32_t>(planeWidth), static_cast<uint32_t>(planeHeight),
+                           planes[index].data(), width, height);
+        }
+
+        const float yScale = fullRange ? 1.0f : 255.0f / 219.0f;
+        const float cScale = fullRange ? 1.0f : 255.0f / 224.0f;
+        const float yOffset = fullRange ? 0.0f : 16.0f;
+        const float rCr = 2 * (1 - kr);
+        const float bCb = 2 * (1 - kb);
+        const float gCb = 2 * kb * (1 - kb) / (kb + kr - 1);
+        const float gCr = 2 * kr * (1 - kr) / (kb + kr - 1);
+        const auto clip = [](float value) {
+            return static_cast<uint8_t>(std::clamp(value + 0.5f, 0.0f, 255.0f));
+        };
+
+        Picture picture;
+        picture.width = width;
+        picture.height = height;
+        picture.stride = size_t{width} * 4;
+        picture.pixels.resize(picture.stride * height);
+        for (size_t i = 0; i < size_t{width} * height; ++i)
+        {
+            const float y = (planes[0][i] - yOffset) * yScale;
+            const float cb = (planes[1][i] - 128.0f) * cScale;
+            const float cr = (planes[2][i] - 128.0f) * cScale;
+            uint8_t* out = picture.pixels.data() + i * 4;
+            out[0] = clip(y + bCb * cb);
+            out[1] = clip(y + gCb * cb + gCr * cr);
+            out[2] = clip(y + rCr * cr);
+            out[3] = 0xFF;
+        }
+        if (gamutConverter_)
+        {
+            gamutConverter_->ConvertBgrx(picture.pixels.data(), size_t{width} * height);
+        }
+        return picture;
     }
 }

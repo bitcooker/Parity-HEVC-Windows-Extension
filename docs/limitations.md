@@ -35,6 +35,9 @@ Behaviour worth knowing:
   colour-manage (Photo Viewer, Photos) apply it. Pictures described only by nclx colour
   information with wide-gamut primaries (Display P3, BT.2020) are converted to sRGB
   while decoding. BT.709-family transfer curves are shown like sRGB, as other viewers do.
+- **Thumbnails** made without an embedded HEIF thumbnail are scaled in YCbCr before the
+  conversion to RGB. They match a scaled full decode except at sharp edges between
+  saturated colours, where they may differ slightly.
 
 ## Findings
 
@@ -57,6 +60,19 @@ Behaviour worth knowing:
   decoder by its CLSID (as `Windows.Graphics.Imaging.BitmapDecoder.HeifDecoderId` does),
   which bypasses WIC's decoder choice. The canvas stays white. This is the same question
   as for the Photos app and moves to phase 4. The classic Photo Viewer works.
+- **Phase 3, metadata layout.** Microsoft's HEIF decoder exposes EXIF as an IFD block,
+  XMP as an XMP block, a HEIF properties block (`/heifProps/Orientation`) and, for some
+  files, an HDR block. Ours exposes the first two, which is all WIC's photo metadata
+  policy needs for Explorer's Details: date taken, camera, exposure and ISO resolve, and
+  `System.Photo.Orientation` is not found, which viewers treat as upright. Microsoft's
+  query reader crashes its process when enumerating `/heifProps` (seen in
+  WicDecodeCheck, also without our decoder loaded). GPS could not be checked: none of
+  the sample photos has GPS data.
+- **Phase 3, speed** (reference machine, i7-1165G7). Full decodes: 37-megapixel Samsung
+  pictures coded as one HEVC image 0.7 to 0.9 s (2.1 s before using libde265's threads),
+  12-megapixel iPhone grids about 0.16 s. Thumbnails: 15 to 40 ms from an embedded HEIF
+  thumbnail; about 0.14 s for a 12-megapixel grid without one (YCbCr-domain scaling);
+  about 0.7 s for the 37-megapixel single pictures, which have no embedded thumbnail.
 
 ## Risks
 

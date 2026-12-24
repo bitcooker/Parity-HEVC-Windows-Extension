@@ -4,11 +4,14 @@
 //   2. ParityHeif.dll from this folder, through its class factory: no registration needed.
 //   3. Whatever decoder WIC picks for the file (Parity's, Microsoft's or another one), if any.
 //
-// Usage: WicDecodeCheck [--png <folder>] <file or folder>...
+// Usage: WicDecodeCheck [--png <folder>] [--metadata] [--thumbnail <size>] <file or folder>...
+//   --thumbnail N  times an N-pixel thumbnail through WIC's scaler, as Explorer requests them
+//   --metadata  dumps metadata as Parity's and Microsoft's HEIF decoders expose it, instead of decoding
 
 #include <windows.h>
 #include <shlwapi.h>
 #include <wincodec.h>
+#include <wincodecsdk.h>
 
 #include <algorithm>
 #include <chrono>
@@ -263,10 +266,248 @@ namespace
         return extension == L".heic" || extension == L".heif" || extension == L".hif";
     }
 
+    std::string GuidText(const GUID& guid)
+    {
+        wchar_t text[40];
+        StringFromGUID2(guid, text, 40);
+        return Narrow(text);
+    }
+
+    std::string ValueText(const PROPVARIANT& value)
+    {
+        char text[160];
+        switch (value.vt)
+        {
+        case VT_LPSTR:
+            return std::string("\"") + value.pszVal + "\"";
+        case VT_LPWSTR:
+            return "\"" + Narrow(value.pwszVal) + "\"";
+        case VT_UI1:
+        case VT_UI2:
+        case VT_UI4:
+            sprintf_s(text, "%lu", value.vt == VT_UI1 ? value.bVal : value.vt == VT_UI2 ? value.uiVal : value.ulVal);
+            return text;
+        case VT_I2:
+        case VT_I4:
+            sprintf_s(text, "%ld", value.vt == VT_I2 ? value.iVal : value.lVal);
+            return text;
+        case VT_UI8:
+            sprintf_s(text, "%lu/%lu (ui8)", value.uhVal.LowPart, value.uhVal.HighPart);
+            return text;
+        case VT_I8:
+            sprintf_s(text, "%ld/%ld (i8)", value.hVal.LowPart, value.hVal.HighPart);
+            return text;
+        case VT_FILETIME:
+        {
+            SYSTEMTIME time{};
+            FileTimeToSystemTime(&value.filetime, &time);
+            sprintf_s(text, "%04u-%02u-%02u %02u:%02u:%02u (filetime)", time.wYear, time.wMonth, time.wDay,
+                      time.wHour, time.wMinute, time.wSecond);
+            return text;
+        }
+        case VT_BLOB:
+            sprintf_s(text, "blob %lu bytes", value.blob.cbSize);
+            return text;
+        case VT_UNKNOWN:
+            return "(nested reader)";
+        default:
+            if (value.vt & VT_VECTOR)
+            {
+                sprintf_s(text, "vector vt=0x%X count=%lu", value.vt, value.caul.cElems);
+                return text;
+            }
+            sprintf_s(text, "vt=0x%X", value.vt);
+            return text;
+        }
+    }
+
+    void DumpQueryReader(IWICMetadataQueryReader* reader, const std::wstring& prefix, int depth, int& lines)
+    {
+        wil::com_ptr<IEnumString> names;
+        if (FAILED(reader->GetEnumerator(&names)))
+        {
+            return;
+        }
+        wil::unique_cotaskmem_string name;
+        while (lines < 80 && names->Next(1, &name, nullptr) == S_OK)
+        {
+            wil::unique_prop_variant value;
+            const HRESULT hr = reader->GetMetadataByName(name.get(), &value);
+            const std::wstring path = prefix + name.get();
+            std::printf("      %s = %s\n", Narrow(path).c_str(),
+                        SUCCEEDED(hr) ? ValueText(value).c_str() : HResultText(hr).c_str());
+            ++lines;
+            if (SUCCEEDED(hr) && value.vt == VT_UNKNOWN && depth < 4)
+            {
+                if (auto nested = wil::try_com_query<IWICMetadataQueryReader>(value.punkVal))
+                {
+                    DumpQueryReader(nested.get(), path, depth + 1, lines);
+                }
+            }
+        }
+    }
+
+    // Prints the metadata blocks, the query tree and the photo properties Explorer reads.
+    // Microsoft's query reader crashes, so for it only the blocks are listed.
+    void DumpMetadata(IWICBitmapFrameDecode* frame, const char* label, bool queries)
+    {
+        std::printf("  %s metadata\n", label);
+        if (queries)
+        {
+            wil::com_ptr<IWICBitmapSource> thumbnail;
+            UINT width = 0;
+            UINT height = 0;
+            if (SUCCEEDED(frame->GetThumbnail(&thumbnail)) && SUCCEEDED(thumbnail->GetSize(&width, &height)))
+            {
+                std::printf("    thumbnail: %ux%u\n", width, height);
+            }
+            else
+            {
+                std::printf("    thumbnail: none\n");
+            }
+        }
+        if (const auto blocks = wil::try_com_query<IWICMetadataBlockReader>(frame))
+        {
+            GUID container{};
+            UINT count = 0;
+            blocks->GetContainerFormat(&container);
+            blocks->GetCount(&count);
+            std::printf("    blocks: %u, container %s\n", count, GuidText(container).c_str());
+            for (UINT i = 0; i < count; ++i)
+            {
+                wil::com_ptr<IWICMetadataReader> block;
+                GUID format{};
+                if (SUCCEEDED(blocks->GetReaderByIndex(i, &block)) && SUCCEEDED(block->GetMetadataFormat(&format)))
+                {
+                    std::printf("    block %u: format %s\n", i, GuidText(format).c_str());
+                }
+            }
+        }
+        if (!queries)
+        {
+            return;
+        }
+        wil::com_ptr<IWICMetadataQueryReader> reader;
+        const HRESULT hr = frame->GetMetadataQueryReader(&reader);
+        if (FAILED(hr))
+        {
+            std::printf("    no query reader: %s\n", HResultText(hr).c_str());
+            return;
+        }
+        std::printf("    query tree:\n");
+        int lines = 0;
+        DumpQueryReader(reader.get(), L"", 0, lines);
+        std::printf("    photo properties:\n");
+        for (const wchar_t* property :
+             {L"System.Photo.DateTaken", L"System.Photo.CameraManufacturer", L"System.Photo.CameraModel",
+              L"System.Photo.Orientation", L"System.Photo.FNumber", L"System.Photo.ExposureTime",
+              L"System.Photo.ISOSpeed", L"System.GPS.Latitude", L"System.GPS.Longitude", L"System.Image.HorizontalSize",
+              L"System.Title", L"System.Rating"})
+        {
+            wil::unique_prop_variant value;
+            const HRESULT result = reader->GetMetadataByName(property, &value);
+            std::printf("      %s = %s\n", Narrow(property).c_str(),
+                        SUCCEEDED(result) ? ValueText(value).c_str() : HResultText(result).c_str());
+        }
+    }
+
+    HRESULT OpenFrame(IWICBitmapDecoder* decoder, const fs::path& path, wil::com_ptr<IWICBitmapFrameDecode>& frame)
+    {
+        wil::com_ptr<IStream> stream;
+        RETURN_IF_FAILED(SHCreateStreamOnFileEx(path.c_str(), STGM_READ | STGM_SHARE_DENY_WRITE, 0, FALSE, nullptr,
+                                                &stream));
+        RETURN_IF_FAILED(decoder->Initialize(stream.get(), WICDecodeMetadataCacheOnDemand));
+        return decoder->GetFrame(0, &frame);
+    }
+
+    // Dumps the metadata as Parity's decoder and as Microsoft's HEIF decoder expose it. Microsoft's
+    // decoder opens files and reads metadata even where it cannot decode pixels.
+    void CompareMetadata(HMODULE codec, const fs::path& path)
+    {
+        constexpr GUID kMicrosoftHeifDecoder{0xE9A4A80A, 0x44FE, 0x4DE4, {0x89, 0x71, 0x71, 0x50, 0xB1, 0x0A, 0x51, 0x99}};
+        const auto getClassObject =
+            reinterpret_cast<decltype(&DllGetClassObject)>(GetProcAddress(codec, "DllGetClassObject"));
+        wil::com_ptr<IClassFactory> classFactory;
+        wil::com_ptr<IWICBitmapDecoder> parity;
+        wil::com_ptr<IWICBitmapFrameDecode> frame;
+        if (SUCCEEDED(getClassObject(CLSID_ParityHeifDecoder, IID_PPV_ARGS(&classFactory))) &&
+            SUCCEEDED(classFactory->CreateInstance(nullptr, IID_PPV_ARGS(&parity))) &&
+            SUCCEEDED(OpenFrame(parity.get(), path, frame)))
+        {
+            DumpMetadata(frame.get(), "Parity", true);
+        }
+
+        wil::com_ptr<IWICBitmapDecoder> microsoft;
+        wil::com_ptr<IWICBitmapFrameDecode> microsoftFrame;
+        const HRESULT hr = CoCreateInstance(kMicrosoftHeifDecoder, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&microsoft));
+        if (SUCCEEDED(hr) && SUCCEEDED(OpenFrame(microsoft.get(), path, microsoftFrame)))
+        {
+            // Microsoft's reader crashes while enumerating its /heifProps block (also without Parity's
+            // decoder in the process), so only its block formats are shown, and the objects are leaked.
+            DumpMetadata(microsoftFrame.get(), "Microsoft HEIF decoder", false);
+            (void)microsoftFrame.detach();
+            (void)microsoft.detach();
+        }
+        else
+        {
+            std::printf("  Microsoft HEIF decoder unavailable: %s\n", HResultText(hr).c_str());
+        }
+    }
+
+    // Times a thumbnail of the given size (longest side) through WIC's scaler on Parity's frame, the
+    // way Explorer requests thumbnails; the scaler uses IWICBitmapSourceTransform when available.
+    void TimeThumbnail(IWICImagingFactory* factory, HMODULE codec, const fs::path& path, UINT size,
+                       const std::optional<fs::path>& pngFolder)
+    {
+        const auto getClassObject =
+            reinterpret_cast<decltype(&DllGetClassObject)>(GetProcAddress(codec, "DllGetClassObject"));
+        const auto start = Clock::now();
+        wil::com_ptr<IClassFactory> classFactory;
+        wil::com_ptr<IWICBitmapDecoder> decoder;
+        wil::com_ptr<IWICBitmapFrameDecode> frame;
+        UINT width = 0;
+        UINT height = 0;
+        HRESULT hr = getClassObject(CLSID_ParityHeifDecoder, IID_PPV_ARGS(&classFactory));
+        if (SUCCEEDED(hr)) hr = classFactory->CreateInstance(nullptr, IID_PPV_ARGS(&decoder));
+        if (SUCCEEDED(hr)) hr = OpenFrame(decoder.get(), path, frame);
+        if (SUCCEEDED(hr)) hr = frame->GetSize(&width, &height);
+        if (FAILED(hr))
+        {
+            std::printf("  thumbnail failed: %s\n", HResultText(hr).c_str());
+            return;
+        }
+        const double scale = double(size) / std::max(width, height);
+        const UINT targetWidth = std::max(1u, UINT(width * scale + 0.5));
+        const UINT targetHeight = std::max(1u, UINT(height * scale + 0.5));
+        wil::com_ptr<IWICBitmapScaler> scaler;
+        std::vector<uint8_t> pixels(size_t(targetWidth) * targetHeight * 4);
+        hr = factory->CreateBitmapScaler(&scaler);
+        if (SUCCEEDED(hr)) hr = scaler->Initialize(frame.get(), targetWidth, targetHeight, WICBitmapInterpolationModeFant);
+        if (SUCCEEDED(hr)) hr = scaler->CopyPixels(nullptr, targetWidth * 4, UINT(pixels.size()), pixels.data());
+        std::printf("  thumbnail %ux%u in %.0f ms%s\n", targetWidth, targetHeight, MillisecondsSince(start),
+                    SUCCEEDED(hr) ? "" : (" FAILED " + HResultText(hr)).c_str());
+        if (SUCCEEDED(hr) && pngFolder)
+        {
+            const Bitmap bitmap{targetWidth, targetHeight, std::move(pixels)};
+            SavePng(factory, bitmap, *pngFolder / (path.stem().wstring() + L"-thumbnail.png"));
+        }
+    }
+
     // Checks one file; returns false when Parity's decode fails or differs from the reference.
-    bool Check(IWICImagingFactory* factory, HMODULE codec, const fs::path& path, const std::optional<fs::path>& pngFolder)
+    bool Check(IWICImagingFactory* factory, HMODULE codec, const fs::path& path, const std::optional<fs::path>& pngFolder,
+               bool metadata, UINT thumbnailSize)
     {
         std::printf("%s\n", Narrow(path.wstring()).c_str());
+        if (thumbnailSize > 0)
+        {
+            TimeThumbnail(factory, codec, path, thumbnailSize, pngFolder);
+            return true;
+        }
+        if (metadata)
+        {
+            CompareMetadata(codec, path);
+            return true;
+        }
 
         const Reference reference = DecodeWithLibheif(path);
         if (!reference.error.empty())
@@ -354,7 +595,10 @@ namespace
 
 int wmain(int argc, wchar_t** argv)
 {
+    setvbuf(stdout, nullptr, _IONBF, 0);
     std::optional<fs::path> pngFolder;
+    bool metadata = false;
+    UINT thumbnailSize = 0;
     std::vector<fs::path> files;
     for (int i = 1; i < argc; ++i)
     {
@@ -363,6 +607,14 @@ int wmain(int argc, wchar_t** argv)
         {
             pngFolder = argv[++i];
             fs::create_directories(*pngFolder);
+        }
+        else if (argument == L"--metadata")
+        {
+            metadata = true;
+        }
+        else if (argument == L"--thumbnail" && i + 1 < argc)
+        {
+            thumbnailSize = static_cast<UINT>(_wtoi(argv[++i]));
         }
         else if (fs::is_directory(argument))
         {
@@ -381,7 +633,7 @@ int wmain(int argc, wchar_t** argv)
     }
     if (files.empty())
     {
-        std::printf("Usage: WicDecodeCheck [--png <folder>] <file or folder>...\n");
+        std::printf("Usage: WicDecodeCheck [--png <folder>] [--metadata] [--thumbnail <size>] <file or folder>...\n");
         return 2;
     }
 
@@ -400,7 +652,7 @@ int wmain(int argc, wchar_t** argv)
     int failures = 0;
     for (const auto& file : files)
     {
-        failures += Check(factory.get(), codec.get(), file, pngFolder) ? 0 : 1;
+        failures += Check(factory.get(), codec.get(), file, pngFolder, metadata, thumbnailSize) ? 0 : 1;
     }
     std::printf("\nChecked %zu file(s), %d failed.\n", files.size(), failures);
 

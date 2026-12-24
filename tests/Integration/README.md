@@ -11,12 +11,19 @@ A console program that decodes HEIC files three ways and compares the results:
    WIC picks (ours, Microsoft's, CopyTrans', ...). It reports that decoder's name.
 
 ```powershell
-out\bin\x64\Release\WicDecodeCheck.exe [--png <folder>] <file or folder>...
+out\bin\x64\Release\WicDecodeCheck.exe [--png <folder>] [--metadata] [--thumbnail <size>] <file or folder>...
 ```
 
 Folders are searched recursively for `.heic`, `.heif` and `.hif`. Parity's output must be
 identical to libheif's, except for wide-gamut nclx pictures, which Parity converts to
 sRGB. `--png` saves Parity's output for visual inspection. The exit code is non-zero if
-any file fails.
+any file fails. It also reports the size of the colour profile WIC returns.
 
-Shell checks (thumbnails, properties) are added in phase 3.
+Two other modes:
+
+- `--metadata` lists the metadata blocks, the query tree and the `System.*` photo
+  properties Explorer reads (date taken, camera, exposure, GPS) as Parity's decoder
+  exposes them, and the block formats of Microsoft's HEIF decoder for comparison. It
+  also shows the embedded thumbnail's size.
+- `--thumbnail N` times a thumbnail of N pixels (longest side) through WIC's scaler, the
+  way Explorer requests them; with `--png` it saves them.

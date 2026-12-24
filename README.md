@@ -14,12 +14,12 @@ answers (see [docs/limitations.md](docs/limitations.md)).
 
 ## Status
 
-Phase 2, software decoding. `ParityHeif.dll` decodes the primary picture of HEIC files
-(single pictures and grids, with rotation, mirroring and cropping applied, and ICC and
-nclx colour handling) through WIC. Explorer thumbnails and details follow in phase 3.
+Phase 3, Explorer. `ParityHeif.dll` decodes the primary picture of HEIC files through
+WIC (single pictures and grids, with rotation, mirroring and cropping applied, and ICC
+and nclx colour handling), exposes EXIF and XMP metadata for Explorer's Details columns,
+and serves thumbnails from the embedded HEIF thumbnail or a scaled decode.
 [docs/plan.md](docs/plan.md) lists the phases and the check that closes each one;
 [docs/limitations.md](docs/limitations.md) lists what is not handled yet.
-
 ## How it works
 
 ```mermaid

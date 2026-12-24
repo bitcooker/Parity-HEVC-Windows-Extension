@@ -239,26 +239,110 @@ namespace
         EXPECT_EQ(count, 0u);
     }
 
-    TEST_F(WicDecoding, ProvidesEmptyMetadataQueryReader)
+    TEST_F(WicDecoding, ExposesExifWithOrientationUpright)
     {
         Open(L"orientation-6.heic");
 
+        const auto blocks = frame_.query<IWICMetadataBlockReader>();
+        UINT count = 0;
+        ASSERT_HRESULT_SUCCEEDED(blocks->GetCount(&count));
+        ASSERT_EQ(count, 1u);
+        wil::com_ptr<IWICMetadataReader> block;
+        ASSERT_HRESULT_SUCCEEDED(blocks->GetReaderByIndex(0, &block));
+        GUID format{};
+        ASSERT_HRESULT_SUCCEEDED(block->GetMetadataFormat(&format));
+        EXPECT_EQ(format, GUID_MetadataFormatIfd);
+        wil::com_ptr<IWICMetadataReader> missing;
+        EXPECT_EQ(blocks->GetReaderByIndex(1, &missing), WINCODEC_ERR_VALUEOUTOFRANGE);
+
+        wil::com_ptr<IWICMetadataQueryReader> reader;
+        ASSERT_HRESULT_SUCCEEDED(frame_->GetMetadataQueryReader(&reader));
+        wil::unique_prop_variant orientation;
+        ASSERT_HRESULT_SUCCEEDED(reader->GetMetadataByName(L"/ifd/{ushort=274}", &orientation));
+        ASSERT_EQ(orientation.vt, VT_UI2);
+        EXPECT_EQ(orientation.uiVal, 1);
+
+        wil::com_ptr<IEnumUnknown> enumerator;
+        ASSERT_HRESULT_SUCCEEDED(blocks->GetEnumerator(&enumerator));
+        wil::com_ptr<IUnknown> first;
+        ULONG fetched = 0;
+        EXPECT_EQ(enumerator->Next(1, &first, &fetched), S_OK);
+        EXPECT_EQ(enumerator->Next(1, &first, &fetched), S_FALSE);
+    }
+
+    TEST_F(WicDecoding, ProvidesEmptyMetadataQueryReaderWithoutMetadata)
+    {
+        Open(L"odd-size.heic");
+
+        UINT count = 1;
+        ASSERT_HRESULT_SUCCEEDED(frame_.query<IWICMetadataBlockReader>()->GetCount(&count));
+        EXPECT_EQ(count, 0u);
         wil::com_ptr<IWICMetadataQueryReader> reader;
         ASSERT_HRESULT_SUCCEEDED(frame_->GetMetadataQueryReader(&reader));
         GUID container{};
         ASSERT_HRESULT_SUCCEEDED(reader->GetContainerFormat(&container));
         EXPECT_EQ(container, GUID_ContainerFormatHeif);
-        wil::com_ptr<IEnumString> names;
-        ASSERT_HRESULT_SUCCEEDED(reader->GetEnumerator(&names));
-        wil::unique_cotaskmem_string name;
-        ULONG fetched = 0;
-        EXPECT_EQ(names->Next(1, &name, &fetched), S_FALSE);
-        EXPECT_EQ(fetched, 0u);
+    }
 
-        const auto blocks = frame_.query<IWICMetadataBlockReader>();
-        UINT count = 1;
-        ASSERT_HRESULT_SUCCEEDED(blocks->GetCount(&count));
-        EXPECT_EQ(count, 0u);
+    TEST_F(WicDecoding, ScalesWhileDecoding)
+    {
+        Open(L"grid.heic");
+        const auto transform = frame_.query<IWICBitmapSourceTransform>();
+
+        UINT width = 400;
+        UINT height = 225;
+        ASSERT_HRESULT_SUCCEEDED(transform->GetClosestSize(&width, &height));
+        ASSERT_EQ(width, 400u);
+        ASSERT_EQ(height, 225u);
+        WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+        ASSERT_HRESULT_SUCCEEDED(transform->GetClosestPixelFormat(&format));
+        EXPECT_EQ(format, GUID_WICPixelFormat32bppBGR);
+
+        std::vector<uint8_t> pixels(400 * 4 * 225);
+        ASSERT_HRESULT_SUCCEEDED(transform->CopyPixels(nullptr, width, height, &format, WICBitmapTransformRotate0,
+                                                       400 * 4, static_cast<UINT>(pixels.size()), pixels.data()));
+        ExpectQuadrants(pixels.data(), 400 * 4, 400, 225);
+
+        // A band of rows, as callers copy in strips: same pixels as the full scaled copy.
+        const WICRect band{0, 100, 400, 20};
+        std::vector<uint8_t> strip(400 * 4 * 20);
+        ASSERT_HRESULT_SUCCEEDED(transform->CopyPixels(&band, width, height, &format, WICBitmapTransformRotate0,
+                                                       400 * 4, static_cast<UINT>(strip.size()), strip.data()));
+        EXPECT_EQ(0, std::memcmp(strip.data(), pixels.data() + 100 * 400 * 4, strip.size()));
+    }
+
+    TEST_F(WicDecoding, SourceTransformRejectsWhatItCannotDo)
+    {
+        Open(L"orientation-1.heic");
+        const auto transform = frame_.query<IWICBitmapSourceTransform>();
+        std::vector<uint8_t> pixels(96 * 4 * 64);
+        const auto size = static_cast<UINT>(pixels.size());
+
+        BOOL supported = TRUE;
+        ASSERT_HRESULT_SUCCEEDED(transform->DoesSupportTransform(WICBitmapTransformRotate90, &supported));
+        EXPECT_FALSE(supported);
+        EXPECT_EQ(transform->CopyPixels(nullptr, 96, 64, nullptr, WICBitmapTransformRotate90, 96 * 4, size, pixels.data()),
+                  WINCODEC_ERR_UNSUPPORTEDOPERATION);
+        EXPECT_EQ(transform->CopyPixels(nullptr, 97, 64, nullptr, WICBitmapTransformRotate0, 97 * 4, size, pixels.data()),
+                  E_INVALIDARG);
+        WICPixelFormatGUID rgba = GUID_WICPixelFormat32bppRGBA;
+        EXPECT_EQ(transform->CopyPixels(nullptr, 96, 64, &rgba, WICBitmapTransformRotate0, 96 * 4, size, pixels.data()),
+                  WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT);
+
+        UINT width = 500;
+        UINT height = 30;
+        ASSERT_HRESULT_SUCCEEDED(transform->GetClosestSize(&width, &height));
+        EXPECT_EQ(width, 96u);
+        EXPECT_EQ(height, 64u);
+    }
+
+    TEST_F(WicDecoding, ReportsMissingThumbnail)
+    {
+        Open(L"orientation-1.heic");
+
+        wil::com_ptr<IWICBitmapSource> thumbnail;
+        EXPECT_EQ(frame_->GetThumbnail(&thumbnail), WINCODEC_ERR_CODECNOTHUMBNAIL);
+        EXPECT_EQ(decoder_->GetThumbnail(&thumbnail), WINCODEC_ERR_CODECNOTHUMBNAIL);
     }
 
     TEST_F(WicDecoding, RejectsSecondInitializeAndMissingFrames)
@@ -462,5 +546,80 @@ namespace
         ASSERT_HRESULT_SUCCEEDED(Register());
 
         EXPECT_EQ(String(DecoderKey() + L"\\InprocServer32", nullptr), CodecPath().wstring());
+    }
+
+    constexpr wchar_t kThumbnailProvider[] = L"{C7657C4A-9F68-40fa-A4DF-96BC08EB3551}";
+    constexpr wchar_t kPropertyHandler[] = L"{a38b883c-1682-497e-97b0-0a3a9e801682}";
+    constexpr wchar_t kUninstalledHandler[] = L"{86E29874-F020-44C8-9E45-D360CC872BBC}";
+
+    std::wstring ThumbnailKey(const wchar_t* extension)
+    {
+        return std::wstring(L"SOFTWARE\\Classes\\SystemFileAssociations\\") + extension +
+               L"\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}";
+    }
+
+    std::wstring PropertyKey(const wchar_t* extension)
+    {
+        return std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PropertySystem\\PropertyHandlers\\") +
+               extension;
+    }
+
+    TEST_F(WicCodecRegistration, RegistersWindowsPhotoHandlersWhereNoneExist)
+    {
+        ASSERT_HRESULT_SUCCEEDED(Register());
+
+        for (const auto* extension : {L".heic", L".heif", L".hif"})
+        {
+            EXPECT_EQ(String(ThumbnailKey(extension), nullptr), kThumbnailProvider) << extension;
+            EXPECT_EQ(String(PropertyKey(extension), nullptr), kPropertyHandler) << extension;
+            EXPECT_EQ(String(std::wstring(L"SOFTWARE\\Classes\\") + extension, L"PerceivedType"), L"image");
+        }
+
+        ASSERT_HRESULT_SUCCEEDED(Unregister());
+
+        EXPECT_FALSE(KeyExists(ThumbnailKey(L".heic")));
+        EXPECT_FALSE(KeyExists(PropertyKey(L".heif")));
+        EXPECT_FALSE(KeyExists(L"SOFTWARE\\Classes\\.hif"));
+        EXPECT_FALSE(KeyExists(L"SOFTWARE\\Parity"));
+    }
+
+    TEST_F(WicCodecRegistration, ReplacesHandlerOfUninstalledProductAndRestoresIt)
+    {
+        wil::reg::set_value_string(scratch_.get(), PropertyKey(L".heif").c_str(), nullptr, kUninstalledHandler);
+
+        ASSERT_HRESULT_SUCCEEDED(Register());
+        ASSERT_HRESULT_SUCCEEDED(Register());
+        EXPECT_EQ(String(PropertyKey(L".heif"), nullptr), kPropertyHandler);
+
+        ASSERT_HRESULT_SUCCEEDED(Unregister());
+        EXPECT_EQ(String(PropertyKey(L".heif"), nullptr), kUninstalledHandler);
+        EXPECT_FALSE(KeyExists(L"SOFTWARE\\Parity"));
+    }
+
+    TEST_F(WicCodecRegistration, KeepsWorkingHandlersOfOtherProducts)
+    {
+        wil::reg::set_value_string(scratch_.get(),
+                                   (std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + kOtherDecoder + L"\\InprocServer32").c_str(),
+                                   nullptr, L"C:\\other.dll");
+        wil::reg::set_value_string(scratch_.get(), PropertyKey(L".heic").c_str(), nullptr, kOtherDecoder);
+        wil::reg::set_value_string(scratch_.get(), L"SOFTWARE\\Classes\\.heic", L"PerceivedType", L"picture");
+
+        ASSERT_HRESULT_SUCCEEDED(Register());
+        EXPECT_EQ(String(PropertyKey(L".heic"), nullptr), kOtherDecoder);
+        EXPECT_EQ(String(L"SOFTWARE\\Classes\\.heic", L"PerceivedType"), L"picture");
+
+        ASSERT_HRESULT_SUCCEEDED(Unregister());
+        EXPECT_EQ(String(PropertyKey(L".heic"), nullptr), kOtherDecoder);
+        EXPECT_EQ(String(L"SOFTWARE\\Classes\\.heic", L"PerceivedType"), L"picture");
+    }
+
+    TEST_F(WicCodecRegistration, LeavesValuesChangedAfterRegistration)
+    {
+        ASSERT_HRESULT_SUCCEEDED(Register());
+        wil::reg::set_value_string(scratch_.get(), PropertyKey(L".hif").c_str(), nullptr, kOtherDecoder);
+
+        ASSERT_HRESULT_SUCCEEDED(Unregister());
+
+        EXPECT_EQ(String(PropertyKey(L".hif"), nullptr), kOtherDecoder);
     }
 }

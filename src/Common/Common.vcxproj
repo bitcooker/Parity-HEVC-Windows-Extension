@@ -29,6 +29,9 @@
     <ClInclude Include="HeifError.h" />
     <ClInclude Include="HeifFile.h" />
     <ClInclude Include="HeifLibrary.h" />
+    <ClInclude Include="Metadata.h" />
+    <ClInclude Include="Parallel.h" />
+    <ClInclude Include="Scaling.h" />
     <ClInclude Include="StreamReader.h" />
   </ItemGroup>
   <ItemGroup>
@@ -36,6 +39,8 @@
     <ClCompile Include="HeifError.cpp" />
     <ClCompile Include="HeifFile.cpp" />
     <ClCompile Include="HeifLibrary.cpp" />
+    <ClCompile Include="Metadata.cpp" />
+    <ClCompile Include="Scaling.cpp" />
     <ClCompile Include="StreamReader.cpp" />
   </ItemGroup>
   <ItemGroup>

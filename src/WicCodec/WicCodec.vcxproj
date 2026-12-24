@@ -35,8 +35,8 @@
     </ClCompile>
     <Link>
       <ModuleDefinitionFile>ParityHeif.def</ModuleDefinitionFile>
-      <!-- RoOriginateError, used by WRL's class factory. -->
-      <AdditionalDependencies>runtimeobject.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- runtimeobject: RoOriginateError, used by WRL's class factory; windowscodecs: metadata format GUIDs. -->
+      <AdditionalDependencies>runtimeobject.lib;shell32.lib;shlwapi.lib;windowscodecs.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -53,6 +53,7 @@
     <ClCompile Include="HeifDecoder.cpp" />
     <ClCompile Include="HeifFrame.cpp" />
     <ClCompile Include="Registration.cpp" />
+    <ClCompile Include="ShellRegistration.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="ParityHeif.rc" />
