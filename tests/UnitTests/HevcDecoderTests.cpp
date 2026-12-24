@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include <mfapi.h>
+#include <mferror.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <wrl/client.h>
@@ -203,8 +204,9 @@ namespace
         EXPECT_EQ(info->chromaFormatIdc, 1);
     }
 
-    // Registers ParityHevc.dll's decoder in this process only and reads a video through Media
-    // Foundation's source reader, which picks local decoders first.
+    // Decodes a video with ParityHevc.dll's decoder, driven directly: Media Foundation's source reader only
+    // reads the compressed samples. Decoding through the source reader instead would use whichever HEVC
+    // decoder Media Foundation prefers on the machine (GitHub's Windows runners have their own).
     class HevcDecoderMft : public testing::Test
     {
     protected:
@@ -219,19 +221,10 @@ namespace
             ASSERT_NE(getClassObject, nullptr);
             ASSERT_HRESULT_SUCCEEDED(
                 getClassObject(parity::mft::CLSID_ParityHevcDecoder, IID_PPV_ARGS(&factory_)));
-            MFT_REGISTER_TYPE_INFO input{MFMediaType_Video, MFVideoFormat_HEVC};
-            MFT_REGISTER_TYPE_INFO outputs[] = {{MFMediaType_Video, MFVideoFormat_NV12},
-                                                {MFMediaType_Video, MFVideoFormat_P010}};
-            ASSERT_HRESULT_SUCCEEDED(MFTRegisterLocal(factory_.Get(), MFT_CATEGORY_VIDEO_DECODER,
-                                                      L"Parity HEVC (test)", 0, 1, &input, 2, outputs));
         }
 
         void TearDown() override
         {
-            if (factory_)
-            {
-                (void)MFTUnregisterLocal(factory_.Get());
-            }
             factory_.Reset();
             (void)MFShutdown();
         }
@@ -243,55 +236,58 @@ namespace
             uint32_t chroma; // the first Cb sample
         };
 
-        // Reads every frame of 'name' as 'subtype' (NV12 or P010) and returns the frame size.
-        std::vector<Frame> Read(const wchar_t* name, const GUID& subtype, UINT32& width, UINT32& height)
+        // Sets the first output type of 'subtype' the decoder offers.
+        static void SetOutput(IMFTransform* decoder, const GUID& subtype)
         {
-            std::vector<Frame> frames;
-            ComPtr<IMFSourceReader> reader;
-            const auto path = TestDataPath(name);
-            EXPECT_HRESULT_SUCCEEDED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader));
-            if (!reader)
+            for (DWORD index = 0;; ++index)
             {
-                return frames;
+                ComPtr<IMFMediaType> type;
+                const HRESULT hr = decoder->GetOutputAvailableType(0, index, &type);
+                ASSERT_HRESULT_SUCCEEDED(hr) << "no output type for the subtype";
+                GUID offered{};
+                type->GetGUID(MF_MT_SUBTYPE, &offered);
+                if (offered == subtype)
+                {
+                    ASSERT_HRESULT_SUCCEEDED(decoder->SetOutputType(0, type.Get(), 0));
+                    return;
+                }
             }
-            ComPtr<IMFMediaType> type;
-            EXPECT_HRESULT_SUCCEEDED(MFCreateMediaType(&type));
-            type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-            type->SetGUID(MF_MT_SUBTYPE, subtype);
-            const HRESULT set =
-                reader->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), nullptr, type.Get());
-            EXPECT_HRESULT_SUCCEEDED(set) << "no decoder for the stream";
-            if (FAILED(set))
-            {
-                return frames;
-            }
-            ComPtr<IMFMediaType> current;
-            EXPECT_HRESULT_SUCCEEDED(
-                reader->GetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), &current));
-            MFGetAttributeSize(current.Get(), MF_MT_FRAME_SIZE, &width, &height);
-            const bool wide = subtype == MFVideoFormat_P010;
+        }
+
+        // Takes every picture the decoder has ready.
+        void Collect(IMFTransform* decoder, const GUID& subtype, std::vector<Frame>& frames)
+        {
             for (;;)
             {
-                DWORD flags = 0;
-                LONGLONG time = 0;
-                ComPtr<IMFSample> sample;
-                const HRESULT hr = reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0,
-                                                      nullptr, &flags, &time, &sample);
-                EXPECT_HRESULT_SUCCEEDED(hr);
-                if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+                MFT_OUTPUT_DATA_BUFFER output{};
+                DWORD status = 0;
+                const HRESULT hr = decoder->ProcessOutput(0, 1, &output, &status);
+                if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT)
                 {
-                    break;
+                    return;
                 }
-                if (!sample)
+                if (hr == MF_E_TRANSFORM_STREAM_CHANGE)
                 {
+                    SetOutput(decoder, subtype);
                     continue;
                 }
+                ASSERT_HRESULT_SUCCEEDED(hr);
+                ComPtr<IMFSample> sample;
+                sample.Attach(output.pSample);
+                ASSERT_TRUE(sample) << "the decoder provides its samples";
+                ComPtr<IMFMediaType> type;
+                ASSERT_HRESULT_SUCCEEDED(decoder->GetOutputCurrentType(0, &type));
+                UINT32 width = 0;
+                UINT32 height = 0;
+                MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height);
+                LONGLONG time = 0;
+                sample->GetSampleTime(&time);
                 ComPtr<IMFMediaBuffer> buffer;
-                EXPECT_HRESULT_SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer));
+                ASSERT_HRESULT_SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer));
                 BYTE* data = nullptr;
                 DWORD length = 0;
                 buffer->Lock(&data, nullptr, &length);
-                const size_t bytes = wide ? 2 : 1;
+                const size_t bytes = subtype == MFVideoFormat_P010 ? 2 : 1;
                 const size_t pitch = width * bytes;
                 auto read = [&](size_t offset) -> uint32_t {
                     if (offset + bytes > length)
@@ -305,9 +301,67 @@ namespace
                 frames.push_back({time, read(pitch * (height / 2) + bytes * (width / 2)), read(pitch * height)});
                 buffer->Unlock();
             }
-            return frames;
         }
 
+        // Decodes every frame of 'name' as 'subtype' (NV12 or P010) and returns the output frame size.
+        std::vector<Frame> Read(const wchar_t* name, const GUID& subtype, UINT32& width, UINT32& height)
+        {
+            std::vector<Frame> frames;
+            ComPtr<IMFSourceReader> reader;
+            const auto path = TestDataPath(name);
+            EXPECT_HRESULT_SUCCEEDED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader));
+            if (!reader)
+            {
+                return frames;
+            }
+            constexpr auto kStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+            ComPtr<IMFMediaType> native;
+            EXPECT_HRESULT_SUCCEEDED(reader->GetNativeMediaType(kStream, 0, &native));
+            EXPECT_HRESULT_SUCCEEDED(reader->SetCurrentMediaType(kStream, nullptr, native.Get()));
+
+            ComPtr<IMFTransform> decoder;
+            EXPECT_HRESULT_SUCCEEDED(factory_->CreateInstance(nullptr, IID_PPV_ARGS(&decoder)));
+            if (!decoder)
+            {
+                return frames;
+            }
+            EXPECT_HRESULT_SUCCEEDED(decoder->SetInputType(0, native.Get(), 0));
+            SetOutput(decoder.Get(), subtype);
+            EXPECT_HRESULT_SUCCEEDED(decoder->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0));
+            for (;;)
+            {
+                DWORD flags = 0;
+                LONGLONG time = 0;
+                ComPtr<IMFSample> sample;
+                const HRESULT hr = reader->ReadSample(kStream, 0, nullptr, &flags, &time, &sample);
+                EXPECT_HRESULT_SUCCEEDED(hr);
+                if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+                {
+                    break;
+                }
+                if (!sample)
+                {
+                    continue;
+                }
+                HRESULT input = decoder->ProcessInput(0, sample.Get(), 0);
+                if (input == MF_E_NOTACCEPTING)
+                {
+                    Collect(decoder.Get(), subtype, frames);
+                    input = decoder->ProcessInput(0, sample.Get(), 0);
+                }
+                EXPECT_HRESULT_SUCCEEDED(input);
+                Collect(decoder.Get(), subtype, frames);
+            }
+            EXPECT_HRESULT_SUCCEEDED(decoder->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0));
+            Collect(decoder.Get(), subtype, frames);
+            ComPtr<IMFMediaType> current;
+            EXPECT_HRESULT_SUCCEEDED(decoder->GetOutputCurrentType(0, &current));
+            if (current)
+            {
+                MFGetAttributeSize(current.Get(), MF_MT_FRAME_SIZE, &width, &height);
+            }
+            return frames;
+        }
         wil::unique_hmodule module_;
         ComPtr<IClassFactory> factory_;
     };
