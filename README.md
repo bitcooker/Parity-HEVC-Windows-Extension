@@ -146,15 +146,19 @@ The first build compiles the dependencies (libheif, libde265, x265, WIL, GoogleT
 through vcpkg ([vcpkg.json](vcpkg.json)), which takes a while. `ParityHevcExtension.sln`
 also opens in Visual Studio.
 
-**On GitHub:** *Actions > Installer* builds, tests and uploads the setup as an artifact;
-pushing a version tag (`git tag v0.2.0`, matching `src/WicCodec/Version.h`) runs *Release*,
-which publishes the setup, the MSI and checksums as a release
-([installer/README.md](installer/README.md#github-workflows)).
+**Versions and releases:** the version (`MAJOR.MINOR.PATCH`) is kept only in `version.txt`;
+every build adds the number of commits as a fourth part (for example `0.2.0.57`), which the
+binaries, the setup and Settings > Apps all show. `tools/Bump-Version.ps1 0.2.0 -Push` sets
+the version, commits, tags `v0.2.0` and pushes; the *Release* workflow then builds and
+publishes the setup, the MSI and checksums, after checking that the tag, `version.txt` and
+the built files agree. *Actions > Installer* builds and tests a setup without releasing it
+([installer/README.md](installer/README.md#versioning-and-releases)).
 
 **Development tools** (in `tools/` and `out\bin\x64\Release`):
 
 | Tool | Purpose |
 |---|---|
+| `tools/Bump-Version.ps1 X.Y.Z [-Push]` | Set the version for a release, commit and tag it (and push, which starts the release). |
 | `tools/Install.ps1`, `tools/Uninstall.ps1` | Install the build output directly, without the setup (elevated; not together with the setup). |
 | `WicDecodeCheck.exe [--png dir] files...` | Decode through WIC and compare with libheif. |
 | `DecodeBench.exe files...` | Compare and time GPU and CPU decoding (the pixels must be identical). |

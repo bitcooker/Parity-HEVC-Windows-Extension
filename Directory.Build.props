@@ -10,6 +10,17 @@
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
 
+  <!-- Version: MAJOR.MINOR.PATCH from version.txt, the only place it is set (tools/Bump-Version.ps1), and
+       the build number ParityVersionBuild, which tools/Build.ps1 sets to the number of commits (0 when
+       built otherwise). Every binary, the installer and the release are checked against it. -->
+  <PropertyGroup>
+    <ParityVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)version.txt').Trim())</ParityVersion>
+    <ParityVersionMajor>$([System.Version]::Parse('$(ParityVersion)').Major)</ParityVersionMajor>
+    <ParityVersionMinor>$([System.Version]::Parse('$(ParityVersion)').Minor)</ParityVersionMinor>
+    <ParityVersionPatch>$([System.Version]::Parse('$(ParityVersion)').Build)</ParityVersionPatch>
+    <ParityVersionBuild Condition="'$(ParityVersionBuild)' == ''">0</ParityVersionBuild>
+    <ParityVersionDefines>PARITY_VERSION_MAJOR=$(ParityVersionMajor);PARITY_VERSION_MINOR=$(ParityVersionMinor);PARITY_VERSION_PATCH=$(ParityVersionPatch);PARITY_VERSION_BUILD=$(ParityVersionBuild)</ParityVersionDefines>
+  </PropertyGroup>
   <!-- vcpkg in manifest mode with the static libraries and the dynamic CRT (x64-windows-static-md).
        VCPKG_ROOT wins; otherwise the copy bundled with Visual Studio is used. -->
   <PropertyGroup>
@@ -52,8 +63,12 @@
       <!-- /Qspectre as a compiler switch only: MSBuild's SpectreMitigation property also requires
            the optional Spectre-mitigated runtime libraries. -->
       <AdditionalOptions>/Qspectre /utf-8 /Zc:__cplusplus /Zc:preprocessor %(AdditionalOptions)</AdditionalOptions>
-      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_WIN32_WINNT=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_WIN32_WINNT=0x0A00;$(ParityVersionDefines);%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(RepoRoot)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(ParityVersionDefines);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
     <Link>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <CETCompat>true</CETCompat>

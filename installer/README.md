@@ -48,7 +48,7 @@ installed.
 ## Building
 
 WiX Toolset 5 comes from NuGet; `tools/Build-Installer.ps1` installs the .NET SDK it needs
-for the current user when it is missing. The version is `src\WicCodec\Version.h`.
+for the current user when it is missing. The version is `version.txt` plus the build number (see below).
 `Directory.Build.props` and `Directory.Build.targets` here keep the repository's C++
 settings (vcpkg) away from the WiX projects.
 
@@ -60,23 +60,43 @@ settings (vcpkg) away from the WiX projects.
   it by hand for a test build (Actions > Installer > Run workflow, or
   `gh workflow run installer.yml`). vcpkg's binary cache is kept between runs, so only the
   first run builds the dependencies (about 23 minutes; later runs about 3).
-- **`.github/workflows/release.yml`** publishes a release. Set the version in
-  `src/WicCodec/Version.h` (and `src/HevcDecoderMft/Version.h`), commit, then push a
-  matching tag:
+- **`.github/workflows/release.yml`** publishes a release when a version tag is pushed (see
+  below). It creates the GitHub Release with `ParityHevcExtension-<version>-Setup.exe`,
+  `ParityHevcExtension-<version>.msi` and `SHA256SUMS.txt`, each labelled, with notes (from
+  `.github/release-notes.md`) that give the version and describe each asset and how to
+  install, uninstall and verify, followed by GitHub's list of changes since the previous
+  release. By hand: `gh workflow run release.yml -f tag=v0.2.0`, with `-f draft=true` for a
+  draft that creates no tag until it is published.
 
-  ```powershell
-  git tag v0.2.0
-  git push origin v0.2.0
-  ```
+## Versioning and releases
 
-  It checks that the tag matches `Version.h` and that no such release exists, builds with
-  `installer.yml`, and creates the GitHub Release with
-  `ParityHevcExtension-<version>-Setup.exe`, `ParityHevcExtension-<version>.msi` and
-  `SHA256SUMS.txt`. Each asset is labelled, and the notes (from
-  `.github/release-notes.md`) describe each one and how to install, uninstall and verify,
-  followed by GitHub's list of changes since the previous release. By hand:
-  `gh workflow run release.yml -f tag=v0.2.0`, with `-f draft=true` for a draft that
-  creates no tag until it is published.
+The version is **`MAJOR.MINOR.PATCH`** ([Semantic Versioning](https://semver.org)), kept
+only in **`version.txt`** at the repository root. Builds add a fourth part, the **build
+number**: the number of commits up to the commit built (`tools/Build.ps1` counts them), so
+every build of one commit carries the same number, locally and on GitHub, and later commits
+higher ones. A version is therefore written like `0.2.0.57`.
 
+| Where | Shows |
+|---|---|
+| `ParityHeif.dll`, `ParityHevc.dll`, `ParityRotate.exe`, `ParitySetupHelper.exe` (Properties > Details) | `0.2.0.57`, compiled in from `version.txt` and the build number |
+| The WIC decoder's registration (`tools/Show-WicDecoders.ps1`) | `0.2.0.57` |
+| The setup window, Settings > Apps | `0.2.0.57`: `tools/Build-Installer.ps1` reads it from the built binaries, after checking that all four agree with each other and with `version.txt` |
+| The release | Tag `v0.2.0`, title *Parity HEVC Extension 0.2.0*, assets `…-0.2.0-…`, notes with the build `0.2.0.57` |
+
+**Making a release:**
+
+```powershell
+tools/Bump-Version.ps1 0.2.0 -Push
+```
+
+This writes `0.2.0` to `version.txt`, commits *chore: release 0.2.0*, creates the annotated
+tag `v0.2.0` on that commit and pushes both, which starts the release workflow. Without
+`-Push` it stops before pushing (`git push --atomic origin HEAD v0.2.0` then). The workflow
+refuses to publish unless the tag matches `version.txt` at the tagged commit (checked
+before building) and the built setup and binaries carry that version (checked after
+building), so the release, the installer and the installed app cannot disagree. Increase
+MAJOR for incompatible changes, MINOR for new features and PATCH for fixes; Windows
+Installer upgrades compare only these three parts, and any build replaces any other of the
+same or an older version.
 The repository is private, so artifacts and releases are visible only to its owner and
 collaborators: the setup is not published ([docs/legal.md](../docs/legal.md)).

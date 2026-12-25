@@ -6,6 +6,12 @@ save HEIC; Explorer gets "Rotate right/left (lossless)"; video players get an HE
 > with it). **Personal use:** HEVC is covered by patents, which the GPL does not license;
 > do not pass this build on. See `docs/legal.md`.
 
+## Version
+
+**{{VERSION}}**, build **{{BUILDVERSION}}**. After installing, the same version appears in
+Settings > Apps (*Parity HEVC Extension {{BUILDVERSION}}*), in the setup window, and in
+the Details of the installed files' properties (`ParityHeif.dll`, `ParityHevc.dll`,
+`ParityRotate.exe` in `%ProgramFiles%\Parity HEVC Extension`).
 ## Assets
 
 | File | What it is | When to use it |

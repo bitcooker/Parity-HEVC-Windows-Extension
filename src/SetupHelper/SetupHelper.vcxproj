@@ -38,5 +38,8 @@
   <ItemGroup>
     <ClCompile Include="ParitySetupHelper.cpp" />
   </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="ParitySetupHelper.rc" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

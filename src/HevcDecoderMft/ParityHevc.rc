@@ -1,6 +1,6 @@
 #include <windows.h>
 
-#include "Version.h"
+#include "Common/Version.h"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION PARITY_VERSION_MAJOR, PARITY_VERSION_MINOR, PARITY_VERSION_PATCH, PARITY_VERSION_BUILD
@@ -19,7 +19,7 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "Parity"
+            VALUE "CompanyName", "bitcooker"
             VALUE "FileDescription", "Parity HEVC video decoder and encoder for Media Foundation"
             VALUE "FileVersion", PARITY_VERSION_TEXT
             VALUE "InternalName", "ParityHevc"

@@ -9,6 +9,10 @@ name: Installer
 on:
   workflow_dispatch:
   workflow_call:
+    outputs:
+      version:
+        description: 'Version of the built binaries and setup, MAJOR.MINOR.PATCH.BUILD'
+        value: ${{ jobs.installer.outputs.version }}
 
 permissions:
   contents: read
@@ -17,12 +21,17 @@ jobs:
   installer:
     runs-on: windows-2022
     timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       # vcpkg's binary cache, kept between runs by actions/cache: only changed ports are built again.
       VCPKG_BINARY_SOURCES: 'clear;files,C:\vcpkg-cache,readwrite'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The build number is the number of commits, so the whole history is needed.
+          fetch-depth: 0
 
       - name: Restore the vcpkg binary cache
         id: vcpkg-cache
@@ -72,6 +81,14 @@ jobs:
         shell: pwsh
         run: tools/Build-Installer.ps1 -NoBuild
 
+      - name: Report the version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content out/installer/version.txt -Raw).Trim()
+          "version=$version" | Out-File $env:GITHUB_OUTPUT -Append
+          "Built version **$version**" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+
       - name: Upload the setup
         uses: actions/upload-artifact@v4
         with:
@@ -79,5 +96,6 @@ jobs:
           path: |
             out/installer/ParityHevcExtensionSetup.exe
             out/installer/ParityHevcExtension.msi
+            out/installer/version.txt
           retention-days: 30
           if-no-files-found: error

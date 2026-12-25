@@ -55,8 +55,21 @@ $msbuild = Find-MSBuild
 $target = if ($Rebuild) { 'Rebuild' } else { 'Build' }
 $sanitizeArgs = if ($Sanitize) { @('-p:ParitySanitize=true') } else { @() }
 
+# The build number (the fourth part of the version): the number of commits up to HEAD, so that builds of
+# one commit carry the same number everywhere and later commits higher ones. The rest is version.txt.
+$buildNumber = 0
+$count = git -C $repoRoot rev-list --count HEAD 2>$null
+if ($LASTEXITCODE -eq 0 -and "$count" -match '^\d+$') {
+    $buildNumber = [int]"$count"
+    if ((git -C $repoRoot rev-parse --is-shallow-repository) -eq 'true') {
+        Write-Warning 'Shallow clone: the build number counts only the fetched commits. Fetch the full history.'
+    }
+}
+$version = "$((Get-Content (Join-Path $repoRoot 'version.txt') -Raw).Trim()).$buildNumber"
+Write-Host "Building version $version"
+
 & $msbuild (Join-Path $repoRoot 'ParityHevcExtension.sln') `
-    "-t:$target" "-p:Configuration=$Configuration" '-p:Platform=x64' $sanitizeArgs `
+    "-t:$target" "-p:Configuration=$Configuration" '-p:Platform=x64' "-p:ParityVersionBuild=$buildNumber" $sanitizeArgs `
     -m -nologo -verbosity:minimal
 if ($LASTEXITCODE -ne 0) {
     throw "Build failed with exit code $LASTEXITCODE."

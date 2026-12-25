@@ -12,7 +12,8 @@
     Microsoft's HEIF Image Extension from the Microsoft Store (winget) when missing.
     ParityHevcExtension.msi alone needs the Visual C++ 2015-2022 runtime (x64) installed already.
 
-    The version comes from src\WicCodec\Version.h.
+    The version is the one built into the binaries (version.txt and the build number), checked to agree,
+    and is also written to out\installer\version.txt.
 
 .EXAMPLE
     tools/Build-Installer.ps1
@@ -69,13 +70,22 @@ foreach ($line in ($license -split "`r?`n")) {
 [void]$rtf.Append('}')
 Set-Content (Join-Path $staging 'License.rtf') $rtf.ToString() -NoNewline -Encoding ascii
 
-# The version, as 1.2.3.4 for Windows Installer and 1,2,3,4 for Active Setup.
-$header = Get-Content (Join-Path $repoRoot 'src\WicCodec\Version.h') -Raw
-$parts = foreach ($field in 'MAJOR', 'MINOR', 'PATCH', 'BUILD') {
-    if ($header -notmatch "#define PARITY_VERSION_$field\s+(\d+)") { throw "PARITY_VERSION_$field not found." }
-    $Matches[1]
+# The version of the binaries being packaged, so that the installer can only say what the app says. All
+# four must agree, and with version.txt. As 1.2.3.4 for Windows Installer and 1,2,3,4 for Active Setup.
+$versions = foreach ($name in 'ParityHeif.dll', 'ParityHevc.dll', 'ParityRotate.exe', 'ParitySetupHelper.exe') {
+    [pscustomobject]@{ Name = $name; Version = (Get-Item (Join-Path $binDir $name)).VersionInfo.FileVersion }
 }
-$version = $parts -join '.'
+$version = $versions[0].Version
+if (@($versions | Where-Object Version -NE $version).Count -gt 0 -or $version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+    throw "The binaries' versions differ or are missing; rebuild:`n$($versions | Format-Table | Out-String)"
+}
+$release = (Get-Content (Join-Path $repoRoot 'version.txt') -Raw).Trim()
+if (-not $version.StartsWith("$release.")) {
+    throw "The binaries are version $version, but version.txt says $release; rebuild."
+}
+$parts = $version.Split('.')
+Write-Host "Packaging version $version"
+Set-Content (Join-Path $repoRoot 'out\installer\version.txt') $version
 
 # Visual C++ redistributable of the newest toolset that Visual Studio has.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'

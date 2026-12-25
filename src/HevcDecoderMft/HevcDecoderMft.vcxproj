@@ -44,7 +44,6 @@
     <ClInclude Include="HevcDecoder.h" />
     <ClInclude Include="HevcEncoder.h" />
     <ClInclude Include="Registration.h" />
-    <ClInclude Include="Version.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="DllMain.cpp" />

@@ -44,11 +44,7 @@ namespace
         try
         {
             winrt::Windows::Management::Deployment::PackageManager manager;
-            for (const auto& package : manager.FindPackagesForUser(L"", kFamilyName))
-            {
-                (void)package;
-                return true;
-            }
+            return manager.FindPackagesForUser(L"", kFamilyName).First().HasCurrent();
         }
         catch (const winrt::hresult_error& error)
         {

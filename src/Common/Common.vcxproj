@@ -40,6 +40,7 @@
     <ClInclude Include="Scaling.h" />
     <ClInclude Include="StreamReader.h" />
     <ClInclude Include="Tracing.h" />
+    <ClInclude Include="Version.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="ColorConversion.cpp" />

@@ -13,7 +13,7 @@
 #include <wil/result.h>
 
 #include "Guids.h"
-#include "Version.h"
+#include "Common/Version.h"
 
 namespace parity::wic
 {
