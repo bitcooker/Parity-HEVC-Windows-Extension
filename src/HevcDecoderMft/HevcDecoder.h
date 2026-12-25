@@ -17,13 +17,15 @@
 #include <vector>
 
 #include "Common/HevcStreamDecoder.h"
+#include "GpuOutput.h"
 #include "Guids.h"
 
 namespace parity::mft
 {
     // A synchronous Media Foundation decoder for HEVC (MFVideoFormat_HEVC, HEVC_ES and HVCF): Annex B
-    // or length-prefixed input, NV12 or P010 output in system memory, decoded by FFmpeg on the GPU or in
-    // software. Serves video players and Microsoft's HEIF decoder, which Paint uses.
+    // or length-prefixed input, NV12 or P010 output, decoded by FFmpeg on the GPU or in software. With the
+    // pipeline's Direct3D 11 device (MF_SA_D3D11_AWARE), output stays on the GPU; else it is in system
+    // memory. Serves video players and Microsoft's HEIF decoder, which Paint uses.
     class __declspec(uuid("8E3A6C19-4D27-4B5E-9F08-2C71D4A6B953")) HevcDecoder final
         : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
                                               IMFTransform>
@@ -72,10 +74,20 @@ namespace parity::mft
         [[nodiscard]] DWORD SampleSize(const GUID& subtype) const noexcept;
         Microsoft::WRL::ComPtr<IMFMediaType> MakeOutputType(const GUID& subtype) const;
         void StartDecoder();
+        // Starts over on the pipeline's new Direct3D device if it replaced the old one; pictures resume
+        // at the next keyframe.
+        HRESULT FollowDevice();
         HRESULT WriteSample(const hevc::DecodedFrame& frame, MFT_OUTPUT_DATA_BUFFER& output);
+        // WriteSample with the pipeline's device, into samples of its allocator.
+        HRESULT WriteTexture(hevc::DecodedFrame& frame, MFT_OUTPUT_DATA_BUFFER& output);
+        // Writes 'frame' from system memory into 'buffer', and the sample's times and flags.
+        HRESULT FillBuffer(const hevc::DecodedFrame& frame, IMFMediaBuffer* buffer, bool p010);
+        HRESULT StampSample(const hevc::DecodedFrame& frame, IMFSample* sample);
 
         std::mutex mutex_;
         Microsoft::WRL::ComPtr<IMFAttributes> attributes_;
+        Microsoft::WRL::ComPtr<IMFAttributes> outputAttributes_; // the pipeline's wishes for textures
+        std::unique_ptr<GpuOutput> gpu_;                         // outlives decoder_ and pending_
         Microsoft::WRL::ComPtr<IMFMediaType> inputType_;
         Microsoft::WRL::ComPtr<IMFMediaType> outputType_;
         std::unique_ptr<hevc::StreamDecoder> decoder_;

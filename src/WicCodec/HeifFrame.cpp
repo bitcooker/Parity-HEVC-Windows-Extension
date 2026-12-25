@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <deque>
 
 #include <wil/result.h>
 
@@ -20,6 +21,51 @@ namespace parity::wic
     {
         // HEIF carries no resolution; WIC's convention for unknown resolution is 96 DPI.
         constexpr double kDefaultDpi = 96.0;
+
+        // Scaled pictures up to this size are remembered across decoder instances (see ThumbnailCache).
+        constexpr uint64_t kMaxSharedPixels = 1024u * 1024u;
+
+        // The last few thumbnails of large pictures decoded in this process. For a changed file, such as a
+        // rotated one, Explorer asks several times in a row, each time through a new decoder.
+        class ThumbnailCache
+        {
+        public:
+            std::shared_ptr<const heif::Picture> Find(const heif::HeifPicture::Identity& identity, uint32_t width,
+                                                      uint32_t height)
+            {
+                const std::lock_guard lock(mutex_);
+                for (const auto& [key, picture] : entries_)
+                {
+                    if (key == identity && picture->width == width && picture->height == height)
+                    {
+                        return picture;
+                    }
+                }
+                return nullptr;
+            }
+
+            void Add(const heif::HeifPicture::Identity& identity, std::shared_ptr<const heif::Picture> picture)
+            {
+                const std::lock_guard lock(mutex_);
+                entries_.emplace_front(identity, std::move(picture));
+                if (entries_.size() > kEntries)
+                {
+                    entries_.pop_back();
+                }
+            }
+
+        private:
+            static constexpr size_t kEntries = 8;
+
+            std::mutex mutex_;
+            std::deque<std::pair<heif::HeifPicture::Identity, std::shared_ptr<const heif::Picture>>> entries_;
+        };
+
+        ThumbnailCache& Thumbnails()
+        {
+            static ThumbnailCache cache;
+            return cache;
+        }
 
         // Enumerates a fixed list of objects.
         class UnknownEnumerator final
@@ -362,6 +408,29 @@ namespace parity::wic
             }
         }
 
+        std::optional<heif::HeifPicture::Identity> identity;
+        if (uint64_t{width} * height <= kMaxSharedPixels &&
+            uint64_t{picture_->Width()} * picture_->Height() >= 2 * kMaxSharedPixels && !picture_->IsDecoded())
+        {
+            identity = picture_->ContentIdentity();
+        }
+        std::shared_ptr<const heif::Picture> scaled =
+            identity ? Thumbnails().Find(*identity, width, height) : nullptr;
+        if (!scaled)
+        {
+            scaled = ScalePicture(width, height);
+            if (identity)
+            {
+                Thumbnails().Add(*identity, scaled);
+            }
+        }
+        const std::lock_guard lock(scaledMutex_);
+        scaled_ = scaled;
+        return scaled;
+    }
+
+    std::shared_ptr<const heif::Picture> HeifFrame::ScalePicture(UINT width, UINT height)
+    {
         // Use the embedded thumbnail when it is at least as large as requested and has the same shape;
         // otherwise scale the full picture.
         std::shared_ptr<const heif::Picture> source;
@@ -388,19 +457,13 @@ namespace parity::wic
             {
                 if (auto reduced = picture_->DecodeDownscaled(width, height))
                 {
-                    auto scaled = std::make_shared<const heif::Picture>(std::move(*reduced));
-                    const std::lock_guard lock(scaledMutex_);
-                    scaled_ = scaled;
-                    return scaled;
+                    return std::make_shared<const heif::Picture>(std::move(*reduced));
                 }
             }
             source = picture_->Decode();
         }
 
-        auto scaled = std::make_shared<const heif::Picture>(heif::Downscale(*source, width, height));
-        const std::lock_guard lock(scaledMutex_);
-        scaled_ = scaled;
-        return scaled;
+        return std::make_shared<const heif::Picture>(heif::Downscale(*source, width, height));
     }
 
     IFACEMETHODIMP HeifFrame::CopyPixels(const WICRect* rect, UINT width, UINT height, WICPixelFormatGUID* pixelFormat,

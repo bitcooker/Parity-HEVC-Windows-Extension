@@ -15,6 +15,8 @@ struct AVBufferRef;
 struct AVCodecContext;
 struct AVFrame;
 struct AVPacket;
+struct ID3D11Device;
+struct ID3D11Texture2D;
 
 namespace parity::hevc
 {
@@ -34,18 +36,34 @@ namespace parity::hevc
         int shift = 0; // low bits that are zero below the sample value (6 for P010)
         uint32_t chromaWidth = 0;
         uint32_t chromaHeight = 0;
+        // Set instead of the planes for a picture left on the caller's GPU device: an NV12 or P010
+        // texture array slice, with the picture at (left, top). See StreamDecoder::Download.
+        ID3D11Texture2D* texture = nullptr;
+        uint32_t slice = 0;
+        uint32_t left = 0;
+        uint32_t top = 0;
         int64_t timestamp = 0; // as passed with the input
         // VUI colour description; 2 means unspecified.
         uint16_t primaries = 2;
         uint16_t transfer = 2;
         uint16_t matrix = 2;
         bool fullRange = false;
-        std::shared_ptr<const void> buffer; // holds the planes
+        std::shared_ptr<const void> buffer; // holds the planes or the texture slice
 
         [[nodiscard]] size_t BytesPerSample() const noexcept
         {
             return bitDepth > 8 ? 2 : 1;
         }
+    };
+
+    // A caller's Direct3D 11 device (with multithread protection) to decode on. 'lock' and 'unlock'
+    // surround the decoder's use of it.
+    struct ExternalDevice
+    {
+        ID3D11Device* device;
+        void (*lock)(void* context);
+        void (*unlock)(void* context);
+        void* context;
     };
 
     // An HEVC video decoder for streams (FFmpeg's, with reordering and references), as a Media
@@ -59,12 +77,17 @@ namespace parity::hevc
 
         // 'threads' are software decoding threads (frames and slices); 0 decodes on the calling thread.
         // 'parameterSets' (may be empty) are decoded before the first input. 'hardware' allows GPU
-        // decoding of pictures over one megapixel.
-        StreamDecoder(int threads, std::vector<uint8_t> parameterSets, bool hardware = false);
+        // decoding of pictures over one megapixel. With 'external', it uses that device and leaves GPU
+        // pictures on it (which must outlive the decoder and its frames).
+        StreamDecoder(int threads, std::vector<uint8_t> parameterSets, bool hardware = false,
+                      const ExternalDevice* external = nullptr);
         ~StreamDecoder();
 
         StreamDecoder(const StreamDecoder&) = delete;
         StreamDecoder& operator=(const StreamDecoder&) = delete;
+
+        // Replaces a picture left on the GPU by a copy in system memory; false if that fails.
+        [[nodiscard]] static bool Download(DecodedFrame& frame);
 
         // Pushes whole access units: an Annex B byte stream with start codes, or NAL units with 4-byte
         // big-endian lengths that cover the data exactly. Decodes what it can.
@@ -117,6 +140,7 @@ namespace parity::hevc
 
         int threads_;
         bool hardware_;
+        std::optional<ExternalDevice> external_;
         bool usedHardware_ = false;
         std::vector<uint8_t> parameterSets_; // Annex B
         AVCodecContext* context_ = nullptr;

@@ -7,7 +7,7 @@
     Targets (tests/Fuzz):
       FuzzHeifFile       any input as a HEIF file: open, metadata, thumbnail, decode, scaling (libheif and
                          libde265 are instrumented too)
-      FuzzHevcBitstream  the HEVC header parser of the GPU path
+      FuzzHevcBitstream  the HEVC header parsers: GPU path pictures and video sequence headers
       FuzzMetadata       EXIF and XMP orientation rewriting
 
     The corpora live in fuzz\corpus\<target> and grow from run to run; on the first run they are seeded
@@ -118,7 +118,8 @@ $found = 0
 function Get-Coverage([string[]] $logs) {
     $best = 0
     foreach ($log in $logs) {
-        $line = Get-Content $log -Tail 20 -ErrorAction SilentlyContinue | Select-String 'ft: (\d+)' | Select-Object -Last 1
+        # Far back enough to get past the statistics and recommended dictionary printed at the end.
+        $line = Get-Content $log -Tail 500 -ErrorAction SilentlyContinue | Select-String 'ft: (\d+)' | Select-Object -Last 1
         if ($line) { $best = [Math]::Max($best, [int]$line.Matches[0].Groups[1].Value) }
     }
     $best

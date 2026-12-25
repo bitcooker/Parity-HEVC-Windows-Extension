@@ -119,10 +119,16 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
   `regsvr32 /n /i:user "%ProgramFiles%\Parity HEVC Extension\ParityHevc.dll"` (no administrator
   needed).
 - **Video is decoded on the GPU** only for 4:2:0 Main and Main 10 streams that the GPU
-  takes; others (4:2:2, 4:4:4, 12-bit, or no usable GPU) are decoded on the CPU. Decoded
-  frames are copied to system memory, which costs about 6 ms of CPU per 4K 10-bit frame;
-  on an Intel Iris Xe, 4K plays at about 70 frames per second, 1080p at 250. Seeking
-  decodes every frame from the previous keyframe (about 1 s for 8 s of 1080p).
+  takes; others (4:2:2, 4:4:4, 12-bit, or no usable GPU) are decoded on the CPU. Players
+  that give the decoder their Direct3D 11 device (Media Player, Photos) keep frames on
+  the GPU: on an Intel Iris Xe, 1080p decodes at about 1000 frames per second and 4K
+  10-bit at 200, and a seek, which decodes every frame from the previous keyframe (8 s
+  apart in phone videos), takes about 0.3 s for 1080p and 1.3 s for 4K. Without it, frames
+  are copied to system memory (about 280 and 70 frames per second).
+- **Some Samsung crops are not shown:** a file whose declared size (`ispe`) is the coded
+  size before the video's own cropping (such as 1848 x 1896 declared for 1848 x 1892
+  decoded) is refused by libheif ("Decoded image does not have the size signaled"), so
+  viewing it through the extension fails; Microsoft's decoder accepts it.
 - **Paint is slower than the other viewers,** and so is Photos, which reads HEIC through
   Microsoft's decoder to keep metadata when saving (see findings): Microsoft's HEIF
   decoder sends a grid's tiles to the video decoder one at a time, so a 12-megapixel

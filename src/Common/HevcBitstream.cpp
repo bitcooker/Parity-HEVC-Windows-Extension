@@ -351,7 +351,112 @@ namespace parity::hevc
             }
         }
 
-        // ITU-T H.265 7.3.2.2, up to the colour description in the VUI.
+        // ITU-T H.265 E.2.3, only to get past it.
+        void SkipSubLayerHrd(BitReader& reader, uint32_t count, bool subPictures)
+        {
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                (void)reader.Ue(); // bit_rate_value_minus1
+                (void)reader.Ue(); // cpb_size_value_minus1
+                if (subPictures)
+                {
+                    (void)reader.Ue(); // cpb_size_du_value_minus1
+                    (void)reader.Ue(); // bit_rate_du_value_minus1
+                }
+                reader.Skip(1); // cbr_flag
+            }
+        }
+
+        // ITU-T H.265 E.2.2 with the common information, only to get past it.
+        void SkipHrdParameters(BitReader& reader, uint32_t maxSubLayersMinus1)
+        {
+            const bool nal = reader.Flag();
+            const bool vcl = reader.Flag();
+            bool subPictures = false;
+            if (nal || vcl)
+            {
+                subPictures = reader.Flag();
+                if (subPictures)
+                {
+                    reader.Skip(8 + 5 + 1 + 5);
+                }
+                reader.Skip(4 + 4); // bit_rate_scale, cpb_size_scale
+                if (subPictures)
+                {
+                    reader.Skip(4); // cpb_size_du_scale
+                }
+                reader.Skip(5 + 5 + 5); // delay lengths
+            }
+            for (uint32_t i = 0; i <= maxSubLayersMinus1; ++i)
+            {
+                const bool generalRate = reader.Flag();
+                const bool rateWithinCvs = generalRate || reader.Flag();
+                bool lowDelay = false;
+                if (rateWithinCvs)
+                {
+                    (void)reader.Ue(); // elemental_duration_in_tc_minus1
+                }
+                else
+                {
+                    lowDelay = reader.Flag();
+                }
+                const uint32_t count = lowDelay ? 1 : reader.Ue(31, "invalid CPB count") + 1;
+                if (nal)
+                {
+                    SkipSubLayerHrd(reader, count, subPictures);
+                }
+                if (vcl)
+                {
+                    SkipSubLayerHrd(reader, count, subPictures);
+                }
+            }
+        }
+
+        // The rest of the SPS after the VUI colour description (H.265 7.3.2.2, E.2.1): whether it enables
+        // extension tools.
+        bool EnablesExtensions(BitReader& reader, bool vui, uint32_t maxSubLayersMinus1)
+        {
+            if (vui)
+            {
+                if (reader.Flag()) // chroma_loc_info_present_flag
+                {
+                    (void)reader.Ue();
+                    (void)reader.Ue();
+                }
+                reader.Skip(3); // neutral_chroma_indication, field_seq, frame_field_info_present
+                if (reader.Flag()) // default_display_window_flag
+                {
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        (void)reader.Ue();
+                    }
+                }
+                if (reader.Flag()) // vui_timing_info_present_flag
+                {
+                    reader.Skip(32 + 32); // num_units_in_tick, time_scale
+                    if (reader.Flag())    // vui_poc_proportional_to_timing_flag
+                    {
+                        (void)reader.Ue();
+                    }
+                    if (reader.Flag()) // vui_hrd_parameters_present_flag
+                    {
+                        SkipHrdParameters(reader, maxSubLayersMinus1);
+                    }
+                }
+                if (reader.Flag()) // bitstream_restriction_flag
+                {
+                    reader.Skip(3);
+                    for (int i = 0; i < 5; ++i)
+                    {
+                        (void)reader.Ue();
+                    }
+                }
+            }
+            // sps_extension_present_flag, then the range, multilayer, 3D and SCC flags and 4 more bits.
+            return reader.Flag() && reader.Bits(8) != 0;
+        }
+
+        // ITU-T H.265 7.3.2.2.
         Sps ParseSps(BitReader& reader, uint32_t& id)
         {
             Sps sps;
@@ -435,7 +540,8 @@ namespace parity::hevc
             }
             sps.temporalMvpEnabled = reader.Flag();
             sps.strongIntraSmoothingEnabled = reader.Flag();
-            if (reader.Flag()) // vui_parameters_present_flag
+            const bool vuiPresent = reader.Flag();
+            if (vuiPresent)
             {
                 if (reader.Flag()) // aspect_ratio_info_present_flag
                 {
@@ -463,6 +569,18 @@ namespace parity::hevc
             const uint32_t minCb = 1u << sps.log2MinCbSize;
             Require(sps.width > 0 && sps.height > 0 && sps.width % minCb == 0 && sps.height % minCb == 0,
                     "invalid picture size");
+            // Streams labelled above Main 10 often use none of its extensions, such as Samsung's photos
+            // (range extensions profile). Read on to see; streams that cannot be read stay refused.
+            if (sps.usesExtensions)
+            {
+                try
+                {
+                    sps.usesExtensions = EnablesExtensions(reader, vuiPresent, maxSubLayersMinus1);
+                }
+                catch (const ParseError&)
+                {
+                }
+            }
             sps.valid = true;
             return sps;
         }
@@ -762,18 +880,31 @@ namespace parity::hevc
 
     std::optional<SequenceInfo> ParseSequenceInfo(std::span<const uint8_t> data) noexcept
     {
-        // The NAL units, from 4-byte lengths or from start codes.
+        // The NAL units, from 4-byte lengths or from start codes: the first good SPS, and whether any PPS
+        // enables extensions.
         const bool annexB = !IsLengthPrefixed(data);
-        auto tryNal = [](std::span<const uint8_t> nal) -> std::optional<SequenceInfo> {
-            if (nal.size() < 3 || ((nal[0] >> 1) & 0x3F) != kSps)
+        std::optional<SequenceInfo> result;
+        bool ppsExtensions = false;
+        auto visit = [&](std::span<const uint8_t> nal) {
+            if (nal.size() < 3)
             {
-                return std::nullopt;
+                return;
+            }
+            const uint32_t type = (nal[0] >> 1) & 0x3F;
+            if (type != kPps && (type != kSps || result))
+            {
+                return;
             }
             try
             {
                 const std::vector<uint8_t> rbsp = ToRbsp(nal.subspan(2), 4096);
                 BitReader reader(rbsp);
                 uint32_t id = 0;
+                if (type == kPps)
+                {
+                    ppsExtensions = ParsePps(reader, id).usesExtensions || ppsExtensions;
+                    return;
+                }
                 const Sps sps = ParseSps(reader, id);
                 SequenceInfo info;
                 info.width = sps.width - sps.cropLeft - sps.cropRight;
@@ -781,11 +912,12 @@ namespace parity::hevc
                 info.bitDepth = sps.bitDepthLuma;
                 info.chromaFormatIdc = sps.chromaFormatIdc;
                 info.colour = sps.colour;
-                return info;
+                info.usesExtensions = sps.usesExtensions;
+                result = info;
             }
             catch (...)
             {
-                return std::nullopt;
+                ppsExtensions = ppsExtensions || type == kPps; // unreadable: not for the GPU
             }
         };
         size_t position = 0;
@@ -809,29 +941,29 @@ namespace parity::hevc
                 {
                     end = data.size();
                 }
-                if (auto info = tryNal(data.subspan(start, end - start)))
-                {
-                    return info;
-                }
+                visit(data.subspan(start, end - start));
                 position = end;
             }
-            return std::nullopt;
         }
-        while (data.size() - position >= 4)
+        else
         {
-            const uint32_t length = (uint32_t{data[position]} << 24) | (uint32_t{data[position + 1]} << 16) |
-                                    (uint32_t{data[position + 2]} << 8) | data[position + 3];
-            position += 4;
-            if (length > data.size() - position)
+            while (data.size() - position >= 4)
             {
-                return std::nullopt;
+                const uint32_t length = (uint32_t{data[position]} << 24) | (uint32_t{data[position + 1]} << 16) |
+                                        (uint32_t{data[position + 2]} << 8) | data[position + 3];
+                position += 4;
+                if (length > data.size() - position)
+                {
+                    break;
+                }
+                visit(data.subspan(position, length));
+                position += length;
             }
-            if (auto info = tryNal(data.subspan(position, length)))
-            {
-                return info;
-            }
-            position += length;
         }
-        return std::nullopt;
+        if (result)
+        {
+            result->usesExtensions = result->usesExtensions || ppsExtensions;
+        }
+        return result;
     }
 }

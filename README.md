@@ -36,8 +36,9 @@ get an HEVC decoder.
 - **Formats:** `.heic`, `.heif` and `.hif`, single pictures and tiled grids (phone
   photos), with rotation, mirroring and cropping applied; 8- and 10-bit; alpha; HDR (PQ and
   HLG, tone-mapped to SDR); further pictures in a file as frames; ICC and nclx colour.
-- **Fast:** large pictures are decoded on the GPU (Direct3D 11 Video), with the libde265
-  software decoder as the fallback; thumbnails come from the embedded thumbnail when it
+- **Fast:** pictures are decoded on the GPU (Direct3D 11 Video), with the libde265
+  software decoder as the fallback; video frames stay on the GPU in Media Player and
+  Photos; thumbnails come from the embedded thumbnail when it
   is large enough.
 
 **Editing and saving**

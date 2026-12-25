@@ -114,10 +114,13 @@ namespace parity::heif
                     const uint8_t* line = source + size_t{sy} * sourceStride;
                     for (uint32_t x = 0; x < targetWidth; ++x)
                     {
+                        // Summed in 32 bits first, which the compiler vectorises.
+                        uint32_t span = 0;
                         for (uint32_t sx = columns[x].first; sx < columns[x].last; ++sx)
                         {
-                            sums[x] += line[sx];
+                            span += line[sx];
                         }
+                        sums[x] += span;
                     }
                 }
                 uint8_t* out = target + size_t{y} * targetWidth;

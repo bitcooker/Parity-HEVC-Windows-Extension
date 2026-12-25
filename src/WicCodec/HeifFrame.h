@@ -76,6 +76,7 @@ namespace parity::wic
         // The layout for a pixel format CopyPixels with scaling can deliver, or nothing.
         std::optional<heif::PixelLayout> OfferedLayout(const WICPixelFormatGUID& format) const noexcept;
         std::shared_ptr<const heif::Picture> ScaledPicture(UINT width, UINT height);
+        std::shared_ptr<const heif::Picture> ScalePicture(UINT width, UINT height);
 
         std::shared_ptr<heif::HeifPicture> picture_;
 

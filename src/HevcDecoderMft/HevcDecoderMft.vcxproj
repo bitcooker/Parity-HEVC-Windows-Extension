@@ -40,6 +40,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="GpuOutput.h" />
     <ClInclude Include="Guids.h" />
     <ClInclude Include="HevcDecoder.h" />
     <ClInclude Include="HevcEncoder.h" />
@@ -47,6 +48,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="DllMain.cpp" />
+    <ClCompile Include="GpuOutput.cpp" />
     <ClCompile Include="HevcDecoder.cpp" />
     <ClCompile Include="HevcEncoder.cpp" />
     <ClCompile Include="Registration.cpp" />

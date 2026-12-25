@@ -6,6 +6,7 @@
 #include <objidl.h>
 
 #include <cstdint>
+#include <optional>
 
 #include <libheif/heif.h>
 #include <wil/com.h>
@@ -31,6 +32,9 @@ namespace parity::heif
 
         // Reads up to 'size' bytes from the start of the file without changing libheif's position.
         [[nodiscard]] size_t Peek(void* data, size_t size) noexcept;
+
+        // A hash of the whole file, without changing libheif's position; nothing if it cannot be read.
+        [[nodiscard]] std::optional<uint64_t> Hash() noexcept;
 
         // True when the reader failed because the stream reported an error (not because of bad data).
         [[nodiscard]] bool StreamFailed() const noexcept

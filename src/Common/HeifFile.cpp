@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <string_view>
 #include <thread>
@@ -119,6 +120,104 @@ namespace parity::heif
         int DecodingThreads()
         {
             return static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+        }
+
+        struct LumaWeights
+        {
+            float kr;
+            float kb;
+        };
+
+        // The YCbCr matrix of H.273 code 'matrix' as libheif applies it (unspecified and unknown ones as
+        // BT.601), or nothing for matrices of other kinds (identity, YCgCo, ICtCp, chromaticity-derived).
+        std::optional<LumaWeights> MatrixWeights(int matrix)
+        {
+            switch (matrix)
+            {
+            case 1:
+                return LumaWeights{0.2126f, 0.0722f};
+            case 4:
+                return LumaWeights{0.30f, 0.11f};
+            case 7:
+                return LumaWeights{0.212f, 0.087f};
+            case 9:
+            case 10:
+                return LumaWeights{0.2627f, 0.0593f};
+            case 0:
+            case 8:
+            case 11:
+            case 12:
+            case 13:
+            case 14:
+                return std::nullopt;
+            default:
+                return LumaWeights{0.299f, 0.114f};
+            }
+        }
+
+        // Planes of an 8-bit 4:2:0 picture.
+        struct Planes420
+        {
+            const uint8_t* y;
+            const uint8_t* cb;
+            const uint8_t* cr;
+            size_t yStride;
+            size_t cbStride;
+            size_t crStride;
+        };
+
+        // Converts rows [first, last) to BGRX exactly as libheif converts to interleaved RGB (nearest
+        // chroma; integer arithmetic for full range, floating point for limited range).
+        void ConvertRows420(const Planes420& planes, uint32_t width, LumaWeights weights, bool fullRange,
+                            uint8_t* target, size_t stride, uint32_t first, uint32_t last)
+        {
+            const float kr = weights.kr;
+            const float kb = weights.kb;
+            const float rCr = 2 * (-kr + 1);
+            const float gCb = 2 * kb * (-kb + 1) / (kb + kr - 1);
+            const float gCr = 2 * kr * (-kr + 1) / (kb + kr - 1);
+            const float bCb = 2 * (-kb + 1);
+            const int rCrFixed = static_cast<int>(std::lround(256 * rCr));
+            const int gCbFixed = static_cast<int>(std::lround(256 * gCb));
+            const int gCrFixed = static_cast<int>(std::lround(256 * gCr));
+            const int bCbFixed = static_cast<int>(std::lround(256 * bCb));
+            const auto clip = [](int value) { return static_cast<uint8_t>(std::clamp(value, 0, 255)); };
+            const auto round = [](float value) {
+                return static_cast<uint8_t>(std::clamp(static_cast<int>(value + 0.5f), 0, 255));
+            };
+            for (uint32_t row = first; row < last; ++row)
+            {
+                const uint8_t* y = planes.y + planes.yStride * row;
+                const uint8_t* cb = planes.cb + planes.cbStride * (row / 2);
+                const uint8_t* cr = planes.cr + planes.crStride * (row / 2);
+                uint8_t* out = target + stride * row;
+                if (fullRange)
+                {
+                    for (uint32_t x = 0; x < width; ++x)
+                    {
+                        const int u = cb[x / 2] - 128;
+                        const int v = cr[x / 2] - 128;
+                        const int luma = y[x];
+                        out[4 * x + 0] = clip(luma + ((bCbFixed * u + 128) >> 8));
+                        out[4 * x + 1] = clip(luma + ((gCbFixed * u + gCrFixed * v + 128) >> 8));
+                        out[4 * x + 2] = clip(luma + ((rCrFixed * v + 128) >> 8));
+                        out[4 * x + 3] = 0xFF;
+                    }
+                }
+                else
+                {
+                    for (uint32_t x = 0; x < width; ++x)
+                    {
+                        const float luma = (static_cast<float>(y[x]) - 16.0f) * 1.1689f;
+                        const float u = static_cast<float>(cb[x / 2] - 128) * 1.1429f;
+                        const float v = static_cast<float>(cr[x / 2] - 128) * 1.1429f;
+                        out[4 * x + 0] = round(luma + bCb * u);
+                        out[4 * x + 1] = round(luma + gCb * u + gCr * v);
+                        out[4 * x + 2] = round(luma + rCr * v);
+                        out[4 * x + 3] = 0xFF;
+                    }
+                }
+            }
         }
     }
 
@@ -516,6 +615,17 @@ namespace parity::heif
         return picture_ != nullptr;
     }
 
+    std::optional<HeifPicture::Identity> HeifPicture::ContentIdentity()
+    {
+        const std::lock_guard lock(file_.mutex_);
+        const auto hash = file_.reader_->Hash();
+        if (!hash)
+        {
+            return std::nullopt;
+        }
+        return Identity{static_cast<uint64_t>(file_.reader_->Size()), *hash, heif_image_handle_get_item_id(handle_)};
+    }
+
     const char* HeifPicture::DecoderId(uint32_t width, uint32_t height) const noexcept
     {
         switch (file_.decoder_)
@@ -544,6 +654,24 @@ namespace parity::heif
         options->convert_hdr_to_8bit = wide ? 0 : 1;
         options->num_codec_threads = codecThreads;
         options->decoder_id = DecoderId(width, height);
+        // 8-bit 4:2:0 without alpha, what phones take, is converted to RGB here, on all cores.
+        heif_colorspace colorspace = heif_colorspace_undefined;
+        heif_chroma coded = heif_chroma_undefined;
+        if (!wide && !alpha && heif_image_handle_get_luma_bits_per_pixel(handle) == 8 &&
+            heif_image_handle_get_preferred_decoding_colorspace(handle, &colorspace, &coded).code == heif_error_Ok &&
+            colorspace == heif_colorspace_YCbCr && coded == heif_chroma_420)
+        {
+            if (auto picture = DecodeAndConvert420(handle, width, height, layout, *options))
+            {
+                TraceLoggingWrite(g_parityProvider, "PictureDecoded",
+                                  TraceLoggingString(handle == thumbnail_ ? "thumbnail" : "full", "Kind"),
+                                  TraceLoggingUInt32(width, "Width"), TraceLoggingUInt32(height, "Height"),
+                                  TraceLoggingUInt32(static_cast<uint32_t>(layout), "Layout"),
+                                  TraceLoggingString(options->decoder_id, "Decoder"),
+                                  TraceLoggingFloat64(MillisecondsSince(start), "Milliseconds"));
+                return std::move(*picture);
+            }
+        }
         const heif_chroma chroma = wide ? (alpha ? heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RRGGBB_LE)
                                         : (alpha ? heif_chroma_interleaved_RGBA : heif_chroma_interleaved_RGB);
 
@@ -639,6 +767,69 @@ namespace parity::heif
         return picture;
     }
 
+    std::optional<Picture> HeifPicture::DecodeAndConvert420(heif_image_handle* handle, uint32_t width,
+                                                            uint32_t height, PixelLayout layout,
+                                                            heif_decoding_options& options)
+    {
+        options.output_image_nclx_profile_passthrough = 1; // the coded samples
+        heif_image* decoded = nullptr;
+        file_.Check(heif_decode_image(handle, &decoded, heif_colorspace_undefined, heif_chroma_undefined, &options));
+        options.output_image_nclx_profile_passthrough = 0;
+        const std::unique_ptr<heif_image, decltype(&heif_image_release)> image(decoded, &heif_image_release);
+
+        heif_color_profile_nclx* nclx = nullptr;
+        if (heif_image_get_colorspace(image.get()) != heif_colorspace_YCbCr ||
+            heif_image_get_chroma_format(image.get()) != heif_chroma_420 ||
+            heif_image_get_nclx_color_profile(image.get(), &nclx).code != heif_error_Ok || nclx == nullptr)
+        {
+            return std::nullopt;
+        }
+        const auto weights = MatrixWeights(nclx->matrix_coefficients);
+        const bool fullRange = nclx->full_range_flag != 0;
+        heif_nclx_color_profile_free(nclx);
+        Planes420 planes{};
+        planes.y = heif_image_get_plane_readonly2(image.get(), heif_channel_Y, &planes.yStride);
+        planes.cb = heif_image_get_plane_readonly2(image.get(), heif_channel_Cb, &planes.cbStride);
+        planes.cr = heif_image_get_plane_readonly2(image.get(), heif_channel_Cr, &planes.crStride);
+        const int lumaWidth = heif_image_get_width(image.get(), heif_channel_Y);
+        const int lumaHeight = heif_image_get_height(image.get(), heif_channel_Y);
+        const int chromaWidth = heif_image_get_width(image.get(), heif_channel_Cb);
+        const int chromaHeight = heif_image_get_height(image.get(), heif_channel_Cb);
+        if (!weights || planes.y == nullptr || planes.cb == nullptr || planes.cr == nullptr ||
+            heif_image_get_bits_per_pixel_range(image.get(), heif_channel_Y) != 8 ||
+            heif_image_get_bits_per_pixel_range(image.get(), heif_channel_Cb) != 8 || lumaWidth <= 0 ||
+            lumaHeight <= 0 || chromaWidth < (lumaWidth + 1) / 2 || chromaHeight < (lumaHeight + 1) / 2 ||
+            heif_image_get_width(image.get(), heif_channel_Cr) != chromaWidth ||
+            heif_image_get_height(image.get(), heif_channel_Cr) != chromaHeight)
+        {
+            return std::nullopt;
+        }
+
+        // A decoded picture of another size than reported (malformed files) is copied where they overlap,
+        // the rest left opaque black, as in DecodeHandle.
+        Picture picture = Picture::Allocate(width, height, layout);
+        const uint32_t copyWidth = std::min(width, static_cast<uint32_t>(lumaWidth));
+        const uint32_t copyHeight = std::min(height, static_cast<uint32_t>(lumaHeight));
+        const ColourConverter* converter = Converter();
+        ForEachRowBand(height, picture.pixels.size(), [&](uint32_t first, uint32_t last) {
+            ConvertRows420(planes, copyWidth, *weights, fullRange, picture.pixels.data(), picture.stride,
+                           std::min(first, copyHeight), std::min(last, copyHeight));
+            for (uint32_t y = first; y < last; ++y)
+            {
+                uint8_t* target = picture.pixels.data() + picture.stride * y;
+                for (uint32_t x = y < copyHeight ? copyWidth : 0; x < width; ++x)
+                {
+                    target[4 * size_t{x} + 3] = 0xFF;
+                }
+                if (converter != nullptr)
+                {
+                    converter->ConvertBgrx(target, width);
+                }
+            }
+        });
+        return picture;
+    }
+
     std::optional<Picture> HeifPicture::DecodeDownscaled(uint32_t width, uint32_t height)
     {
         const auto start = std::chrono::steady_clock::now();
@@ -655,6 +846,9 @@ namespace parity::heif
         }
         options->num_codec_threads = isGrid_ ? 1 : DecodingThreads();
         options->decoder_id = DecoderId(width_, height_);
+        // Keep the coded samples: libheif would otherwise convert them to sRGB's BT.601, through RGB, which
+        // doubles the decoding time of BT.709 pictures.
+        options->output_image_nclx_profile_passthrough = 1;
 
         // The coded colour space, with transformations applied.
         heif_image* decoded = nullptr;
@@ -693,37 +887,13 @@ namespace parity::heif
             fullRange = nclx->full_range_flag != 0;
         }
         heif_nclx_color_profile_free(nclx);
-        float kr = 0.299f;
-        float kb = 0.114f;
-        switch (matrix)
+        const auto weights = MatrixWeights(matrix);
+        if (!weights)
         {
-        case 1:
-            kr = 0.2126f;
-            kb = 0.0722f;
-            break;
-        case 4:
-            kr = 0.30f;
-            kb = 0.11f;
-            break;
-        case 7:
-            kr = 0.212f;
-            kb = 0.087f;
-            break;
-        case 9:
-        case 10:
-            kr = 0.2627f;
-            kb = 0.0593f;
-            break;
-        case 0:  // identity (RGB in YCbCr planes)
-        case 8:  // YCgCo
-        case 11: // SMPTE ST 2085
-        case 12: // chromaticity-derived
-        case 13:
-        case 14: // ICtCp
             return std::nullopt;
-        default:
-            break;
         }
+        const float kr = weights->kr;
+        const float kb = weights->kb;
 
         // Shrink all three planes to the target size; chroma planes are smaller for 4:2:0 and 4:2:2.
         std::array<std::vector<uint8_t>, 3> planes;

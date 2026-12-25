@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
+#include <new>
 
 #include "HeifError.h"
 
@@ -115,6 +117,33 @@ namespace parity::heif
         const bool ok = Read(data, count, this) == 0;
         position_ = saved;
         return ok ? count : 0;
+    }
+
+    std::optional<uint64_t> StreamReader::Hash() noexcept
+    {
+        const std::unique_ptr<uint64_t[]> chunk(new (std::nothrow) uint64_t[(1u << 20) / sizeof(uint64_t)]);
+        if (!chunk)
+        {
+            return std::nullopt;
+        }
+        const int64_t saved = position_;
+        position_ = 0;
+        uint64_t hash = 0x9E3779B97F4A7C15ull ^ static_cast<uint64_t>(size_);
+        bool ok = true;
+        while (ok && position_ < size_)
+        {
+            const auto count = static_cast<size_t>(std::min<int64_t>(1 << 20, size_ - position_));
+            const size_t words = (count + sizeof(uint64_t) - 1) / sizeof(uint64_t);
+            chunk[words - 1] = 0; // the padding of a last, partial word
+            ok = Read(chunk.get(), count, this) == 0;
+            for (size_t i = 0; ok && i < words; ++i)
+            {
+                hash = (hash ^ chunk[i]) * 0xFF51AFD7ED558CCDull;
+                hash ^= hash >> 33;
+            }
+        }
+        position_ = saved;
+        return ok ? std::optional<uint64_t>(hash) : std::nullopt;
     }
 
     int StreamReader::Seek(int64_t position, void* userdata) noexcept

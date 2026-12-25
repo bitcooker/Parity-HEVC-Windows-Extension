@@ -185,6 +185,7 @@ namespace parity::hevc
         uint8_t bitDepth = 8;
         uint8_t chromaFormatIdc = 1;
         ColourDescription colour;
+        bool usesExtensions = false; // tools that Main and Main 10 lack
     };
 
     // Finds and parses the first SPS in an Annex B byte stream (start codes) or in NAL units with 4-byte

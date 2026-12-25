@@ -3,6 +3,7 @@
 
 #include <windows.h>
 
+#include <d3d11.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -22,6 +23,7 @@
 #include "HevcDecoderMft/Guids.h"
 #include "TestData.h"
 
+#pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfreadwrite.lib")
 #pragma comment(lib, "mfuuid.lib")
@@ -420,6 +422,116 @@ namespace
         wil::unique_hmodule module_;
         ComPtr<IClassFactory> factory_;
     };
+
+    // With the pipeline's Direct3D 11 device, pictures stay on the GPU, as textures.
+    TEST_F(HevcDecoderMft, DecodesToTexturesOnThePipelinesDevice)
+    {
+        const auto createDevice = [] {
+            ComPtr<ID3D11Device> device;
+            (void)D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                                    nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr);
+            return device;
+        };
+        const ComPtr<ID3D11Device> device = createDevice();
+        if (!device)
+        {
+            GTEST_SKIP() << "no GPU";
+        }
+        UINT token = 0;
+        ComPtr<IMFDXGIDeviceManager> manager;
+        ASSERT_HRESULT_SUCCEEDED(MFCreateDXGIDeviceManager(&token, &manager));
+        ASSERT_HRESULT_SUCCEEDED(manager->ResetDevice(device.Get(), token));
+        const std::vector<uint8_t> stream = ReadTestFile(L"video-hd.hevc");
+
+        // A decoder to NV12, on 'pipeline''s device or without one.
+        const auto create = [&](IUnknown* pipeline) {
+            ComPtr<IMFTransform> decoder;
+            EXPECT_HRESULT_SUCCEEDED(factory_->CreateInstance(nullptr, IID_PPV_ARGS(&decoder)));
+            if (pipeline != nullptr)
+            {
+                EXPECT_HRESULT_SUCCEEDED(decoder->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,
+                                                                 reinterpret_cast<ULONG_PTR>(pipeline)));
+            }
+            ComPtr<IMFMediaType> input;
+            EXPECT_HRESULT_SUCCEEDED(MFCreateMediaType(&input));
+            input->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+            input->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_HEVC_ES);
+            MFSetAttributeSize(input.Get(), MF_MT_FRAME_SIZE, 1280, 834);
+            EXPECT_HRESULT_SUCCEEDED(decoder->SetInputType(0, input.Get(), 0));
+            SetOutput(decoder.Get(), MFVideoFormat_NV12);
+            return decoder;
+        };
+        // Decodes the whole stream, pushed as one sample; the output samples are kept in 'held', if given.
+        const auto decode = [&](IMFTransform* decoder, bool textures, std::vector<ComPtr<IMFSample>>* held) {
+            std::vector<std::vector<uint8_t>> pictures;
+            const auto collect = [&] {
+                for (;;)
+                {
+                    MFT_OUTPUT_DATA_BUFFER output{};
+                    DWORD status = 0;
+                    const HRESULT hr = decoder->ProcessOutput(0, 1, &output, &status);
+                    if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT)
+                    {
+                        return;
+                    }
+                    ASSERT_HRESULT_SUCCEEDED(hr);
+                    ComPtr<IMFSample> sample;
+                    sample.Attach(output.pSample);
+                    ComPtr<IMFMediaBuffer> buffer;
+                    ASSERT_HRESULT_SUCCEEDED(sample->GetBufferByIndex(0, &buffer));
+                    ComPtr<IMFDXGIBuffer> texture;
+                    EXPECT_EQ(SUCCEEDED(buffer.As(&texture)), textures);
+                    ASSERT_HRESULT_SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer));
+                    BYTE* data = nullptr;
+                    DWORD length = 0;
+                    ASSERT_HRESULT_SUCCEEDED(buffer->Lock(&data, nullptr, &length));
+                    pictures.emplace_back(data, data + length);
+                    buffer->Unlock();
+                    if (held != nullptr)
+                    {
+                        held->push_back(std::move(sample));
+                    }
+                }
+            };
+            ComPtr<IMFMediaBuffer> buffer;
+            EXPECT_HRESULT_SUCCEEDED(MFCreateMemoryBuffer(static_cast<DWORD>(stream.size()), &buffer));
+            BYTE* data = nullptr;
+            buffer->Lock(&data, nullptr, nullptr);
+            std::memcpy(data, stream.data(), stream.size());
+            buffer->Unlock();
+            buffer->SetCurrentLength(static_cast<DWORD>(stream.size()));
+            ComPtr<IMFSample> sample;
+            EXPECT_HRESULT_SUCCEEDED(MFCreateSample(&sample));
+            sample->AddBuffer(buffer.Get());
+            EXPECT_HRESULT_SUCCEEDED(decoder->ProcessInput(0, sample.Get(), 0));
+            collect();
+            EXPECT_HRESULT_SUCCEEDED(decoder->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0));
+            collect();
+            EXPECT_HRESULT_SUCCEEDED(decoder->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0));
+            return pictures;
+        };
+
+        const ComPtr<IMFTransform> onDevice = create(manager.Get());
+        const ComPtr<IMFTransform> inMemory = create(nullptr);
+        const auto memory = decode(inMemory.Get(), false, nullptr);
+        ASSERT_EQ(memory.size(), 10u);
+        EXPECT_EQ(memory[0].size(), 1280u * 834u * 3u / 2u);
+        EXPECT_TRUE(decode(onDevice.Get(), true, nullptr) == memory);
+
+        // A player that keeps every picture, far more than players usually hold.
+        std::vector<ComPtr<IMFSample>> held;
+        for (int i = 0; i < 6; ++i)
+        {
+            EXPECT_TRUE(decode(onDevice.Get(), true, &held) == memory) << "pass " << i;
+        }
+        EXPECT_EQ(held.size(), 60u);
+
+        // The pipeline replaces its device, as after a driver reset.
+        const ComPtr<ID3D11Device> replacement = createDevice();
+        ASSERT_TRUE(replacement);
+        ASSERT_HRESULT_SUCCEEDED(manager->ResetDevice(replacement.Get(), token));
+        EXPECT_TRUE(decode(onDevice.Get(), true, nullptr) == memory);
+    }
 
     TEST_F(HevcDecoderMft, DecodesEightBitVideoToNv12)
     {

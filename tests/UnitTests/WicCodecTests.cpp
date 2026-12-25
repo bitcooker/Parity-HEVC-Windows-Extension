@@ -20,6 +20,7 @@
 #include <wil/resource.h>
 #include <wil/win32_helpers.h>
 
+#include "Common/HeifRotate.h"
 #include "Common/PhotoViewerRotate.h"
 #include "TestData.h"
 #include "WicCodec/Guids.h"
@@ -315,6 +316,32 @@ namespace
         ASSERT_HRESULT_SUCCEEDED(transform->CopyPixels(&band, width, height, &format, WICBitmapTransformRotate0,
                                                        400 * 4, static_cast<UINT>(strip.size()), strip.data()));
         EXPECT_EQ(0, std::memcmp(strip.data(), pixels.data() + 100 * 400 * 4, strip.size()));
+    }
+
+    // Thumbnails of large pictures are shared between decoder instances, as Explorer asks repeatedly.
+    TEST_F(WicDecoding, SharedThumbnailsFollowTheFileContent)
+    {
+        const auto thumbnail = [this](const std::vector<uint8_t>& file) {
+            wil::com_ptr<IWICBitmapDecoder> decoder;
+            wil::com_ptr<IWICBitmapFrameDecode> frame;
+            std::vector<uint8_t> pixels(400 * 4 * 225);
+            EXPECT_HRESULT_SUCCEEDED(codec_.CreateDecoder(&decoder));
+            EXPECT_HRESULT_SUCCEEDED(decoder->Initialize(StreamOf(file).get(), WICDecodeMetadataCacheOnDemand));
+            EXPECT_HRESULT_SUCCEEDED(decoder->GetFrame(0, &frame));
+            EXPECT_HRESULT_SUCCEEDED(frame.query<IWICBitmapSourceTransform>()->CopyPixels(
+                nullptr, 400, 225, nullptr, WICBitmapTransformRotate0, 400 * 4, static_cast<UINT>(pixels.size()),
+                pixels.data()));
+            return pixels;
+        };
+        const std::vector<uint8_t> file = ReadTestFile(L"grid.heic");
+        const auto upright = thumbnail(file);
+        ExpectQuadrants(upright.data(), 400 * 4, 400, 225);
+        EXPECT_EQ(thumbnail(file), upright);
+
+        const auto turned = parity::heif::RotateLossless(file, 2);
+        ASSERT_TRUE(turned.error.empty()) << turned.error;
+        const auto halfTurned = thumbnail(turned.file);
+        EXPECT_TRUE(PixelNear(halfTurned.data(), 400 * 4, 100, 56, kGrey));
     }
 
     TEST_F(WicDecoding, SourceTransformRejectsWhatItCannotDo)

@@ -17,6 +17,7 @@
 #include "Picture.h"
 
 struct heif_context;
+struct heif_decoding_options;
 struct heif_error;
 struct heif_image_handle;
 
@@ -189,6 +190,17 @@ namespace parity::heif
         // True when Decode has run, so a scaled copy can be made from its result.
         [[nodiscard]] bool IsDecoded();
 
+        // What tells this picture apart from any other: the file's size and hash and the picture's id, the
+        // same in every decoder instance. Nothing if the file cannot be read.
+        struct Identity
+        {
+            uint64_t size;
+            uint64_t hash;
+            uint32_t item;
+            bool operator==(const Identity&) const = default;
+        };
+        [[nodiscard]] std::optional<Identity> ContentIdentity();
+
         // Decodes the picture straight to width x height: the YCbCr planes are shrunk before the
         // conversion to RGB, which saves most of the conversion's time for thumbnails. Returns nothing
         // for pictures this does not handle (other than 8-bit SDR YCbCr without alpha, uncommon
@@ -212,6 +224,9 @@ namespace parity::heif
         [[nodiscard]] const char* DecoderId(uint32_t width, uint32_t height) const noexcept;
         Picture DecodeHandle(heif_image_handle* handle, uint32_t width, uint32_t height, PixelLayout layout,
                              int codecThreads);
+        // DecodeHandle for 8-bit 4:2:0 without alpha: nothing when the decoded picture is of another kind.
+        std::optional<Picture> DecodeAndConvert420(heif_image_handle* handle, uint32_t width, uint32_t height,
+                                                   PixelLayout layout, heif_decoding_options& options);
 
         HeifFile& file_;
         heif_image_handle* handle_;

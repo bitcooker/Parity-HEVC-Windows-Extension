@@ -284,6 +284,11 @@ try {
         Invoke-Native ffmpeg @('-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
             'color=c=black:s=66x50:r=10:d=0.8,format=yuv420p10le,geq=lum=64+80*N:cb=512:cr=512',
             '-c:v', 'libx265', '-x265-params', $gop, '-tag:v', 'hvc1', (Join-Path $dataDir 'video-10bit.mp4'))
+        # HRD parameters in the SPS, which the parser must get past.
+        Invoke-Native ffmpeg @('-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=64x48:d=0.1:r=10',
+            '-vf', 'format=yuv420p', '-c:v', 'libx265', '-x265-params',
+            'log-level=error:hrd=1:vbv-bufsize=1000:vbv-maxrate=1000', '-frames:v', '1', '-f', 'hevc',
+            (Join-Path $dataDir 'hrd.hevc'))
         # Over a megapixel, so decoded on the GPU when there is one: two shades of luma, unequal chroma.
         Invoke-Native ffmpeg @('-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
             'color=c=black:s=1280x834:r=10:d=1,format=yuv420p,geq=lum=if(lt(X\,640)\,16+20*N\,235-20*N):cb=90:cr=170',

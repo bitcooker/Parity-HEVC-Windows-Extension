@@ -59,11 +59,33 @@ namespace parity::hevc
             return software;
         }
 
+        // FFmpeg's device context around a caller's Direct3D 11 device; null if that fails.
+        AVBufferRef* WrapDevice(const ExternalDevice& external)
+        {
+            AVBufferRef* reference = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
+            if (reference == nullptr)
+            {
+                return nullptr;
+            }
+            auto* context = reinterpret_cast<AVHWDeviceContext*>(reference->data);
+            auto* d3d11 = static_cast<AVD3D11VADeviceContext*>(context->hwctx);
+            d3d11->device = external.device;
+            d3d11->device->AddRef(); // released by FFmpeg with the context
+            d3d11->lock = external.lock;
+            d3d11->unlock = external.unlock;
+            d3d11->lock_ctx = external.context;
+            if (av_hwdevice_ctx_init(reference) < 0)
+            {
+                av_buffer_unref(&reference);
+            }
+            return reference;
+        }
+
         // Whether the GPU of FFmpeg's Direct3D 11 'device' decodes streams like 'info'. FFmpeg would
         // otherwise fall back to software only after opening, without the threads.
         bool GpuDecodes(const AVBufferRef& device, const SequenceInfo& info)
         {
-            if (info.chromaFormatIdc != 1 || (info.bitDepth != 8 && info.bitDepth != 10))
+            if (info.usesExtensions || info.chromaFormatIdc != 1 || (info.bitDepth != 8 && info.bitDepth != 10))
             {
                 return false;
             }
@@ -207,6 +229,96 @@ namespace parity::hevc
             frame.fullRange = picture.color_range == AVCOL_RANGE_JPEG;
             return true;
         }
+
+        // A decoded picture in system memory, downloaded from the GPU if it is there.
+        std::optional<DecodedFrame> InSystemMemory(AVFrame* source)
+        {
+            std::shared_ptr<AVFrame> picture(av_frame_alloc(), [](AVFrame* frame) { av_frame_free(&frame); });
+            if (!picture)
+            {
+                return std::nullopt;
+            }
+            if (source->format == AV_PIX_FMT_D3D11)
+            {
+                if (av_hwframe_transfer_data(picture.get(), source, 0) < 0 ||
+                    av_frame_copy_props(picture.get(), source) < 0)
+                {
+                    return std::nullopt;
+                }
+            }
+            else
+            {
+                av_frame_move_ref(picture.get(), source);
+            }
+            DecodedFrame frame;
+            if (av_frame_apply_cropping(picture.get(), AV_FRAME_CROP_UNALIGNED) < 0 || !Describe(*picture, frame))
+            {
+                return std::nullopt;
+            }
+            frame.buffer = std::move(picture);
+            return frame;
+        }
+
+        // A picture left on the GPU.
+        std::optional<DecodedFrame> OnGpu(AVFrame* source)
+        {
+            std::shared_ptr<AVFrame> surface(av_frame_alloc(), [](AVFrame* frame) { av_frame_free(&frame); });
+            if (!surface || source->hw_frames_ctx == nullptr)
+            {
+                return std::nullopt;
+            }
+            av_frame_move_ref(surface.get(), source);
+            const auto* frames = reinterpret_cast<const AVHWFramesContext*>(surface->hw_frames_ctx->data);
+            const AVPixFmtDescriptor* format = av_pix_fmt_desc_get(frames->sw_format);
+            const size_t cropLeft = surface->crop_left;
+            const size_t cropTop = surface->crop_top;
+            if (format == nullptr || surface->data[0] == nullptr || surface->width <= 0 || surface->height <= 0 ||
+                cropLeft >= static_cast<size_t>(surface->width) || cropTop >= static_cast<size_t>(surface->height))
+            {
+                return std::nullopt;
+            }
+            DecodedFrame frame;
+            frame.texture = reinterpret_cast<ID3D11Texture2D*>(surface->data[0]);
+            frame.slice = static_cast<uint32_t>(reinterpret_cast<intptr_t>(surface->data[1]));
+            frame.left = static_cast<uint32_t>(cropLeft);
+            frame.top = static_cast<uint32_t>(cropTop);
+            frame.width = static_cast<uint32_t>(surface->width) - frame.left;
+            frame.height = static_cast<uint32_t>(surface->height) - frame.top;
+            frame.bitDepth = format->comp[0].depth;
+            frame.shift = format->comp[0].shift;
+            frame.interleavedChroma = true;
+            frame.chromaWidth = (frame.width + 1) / 2;
+            frame.chromaHeight = (frame.height + 1) / 2;
+            frame.timestamp = surface->pts;
+            frame.primaries = static_cast<uint16_t>(surface->color_primaries);
+            frame.transfer = static_cast<uint16_t>(surface->color_trc);
+            frame.matrix = static_cast<uint16_t>(surface->colorspace);
+            frame.fullRange = surface->color_range == AVCOL_RANGE_JPEG;
+            frame.buffer = std::move(surface);
+            return frame;
+        }
+    }
+
+    bool StreamDecoder::Download(DecodedFrame& frame)
+    {
+        if (frame.texture == nullptr)
+        {
+            return true;
+        }
+        // The surface stays held by the picture being replaced; the download makes a new one.
+        const auto* surface = static_cast<const AVFrame*>(frame.buffer.get());
+        std::shared_ptr<AVFrame> copy(av_frame_clone(surface), [](AVFrame* clone) { av_frame_free(&clone); });
+        if (!copy)
+        {
+            return false;
+        }
+        auto downloaded = InSystemMemory(copy.get());
+        if (!downloaded)
+        {
+            return false;
+        }
+        frame = std::move(*downloaded);
+        return true;
     }
 
     void StreamDecoder::PacketDeleter::operator()(AVPacket* packet) const noexcept
@@ -214,9 +326,14 @@ namespace parity::hevc
         av_packet_free(&packet);
     }
 
-    StreamDecoder::StreamDecoder(int threads, std::vector<uint8_t> parameterSets, bool hardware)
+    StreamDecoder::StreamDecoder(int threads, std::vector<uint8_t> parameterSets, bool hardware,
+                                 const ExternalDevice* external)
         : threads_(threads), hardware_(hardware), parameterSets_(AsAnnexB(parameterSets))
     {
+        if (external != nullptr)
+        {
+            external_ = *external;
+        }
         Create();
     }
 
@@ -250,14 +367,24 @@ namespace parity::hevc
         if (hardware_)
         {
             // Without a usable GPU (none, or not allowed in a sandboxed process), decoding is in software.
-            AVBufferRef* device = nullptr;
-            if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0) >= 0)
+            AVBufferRef* device = external_ ? WrapDevice(*external_) : nullptr;
+            if (device != nullptr ||
+                (!external_ && av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0) >= 0))
             {
                 const auto info = ParseSequenceInfo(parameterSets_);
                 if (!info || GpuDecodes(*device, *info))
                 {
                     context_->hw_device_ctx = device;
                     context_->get_format = ChooseFormat;
+                    // GpuDecodes checked the features; a profile label such as Samsung's "range
+                    // extensions" without extensions would otherwise be refused. Without headers to
+                    // check, FFmpeg's own profile check stays.
+                    if (info)
+                    {
+                        context_->hwaccel_flags |= AV_HWACCEL_FLAG_ALLOW_PROFILE_MISMATCH;
+                    }
+                    // Surfaces for the pictures queued, and held by the caller, while decoding goes on.
+                    context_->extra_hw_frames = external_ ? static_cast<int>(kMaxQueuedFrames) + 2 : 0;
                     onGpu = true;
                 }
                 else
@@ -380,33 +507,18 @@ namespace parity::hevc
 
     void StreamDecoder::Collect(AVFrame* received)
     {
-        std::shared_ptr<AVFrame> picture(av_frame_alloc(), [](AVFrame* frame) { av_frame_free(&frame); });
-        if (!picture)
+        const bool gpu = received->format == AV_PIX_FMT_D3D11;
+        auto frame = gpu && external_ ? OnGpu(received) : InSystemMemory(received);
+        if (!frame)
         {
-            return; // the picture is dropped; decoding goes on
-        }
-        if (received->format == AV_PIX_FMT_D3D11)
-        {
-            if (av_hwframe_transfer_data(picture.get(), received, 0) < 0 ||
-                av_frame_copy_props(picture.get(), received) < 0)
+            if (gpu)
             {
                 CountError();
-                return;
             }
-            usedHardware_ = true;
+            return; // the picture is dropped; decoding goes on
         }
-        else
-        {
-            av_frame_move_ref(picture.get(), received);
-            usedHardware_ = false;
-        }
-        DecodedFrame frame;
-        if (av_frame_apply_cropping(picture.get(), AV_FRAME_CROP_UNALIGNED) < 0 || !Describe(*picture, frame))
-        {
-            return;
-        }
-        frame.buffer = std::move(picture);
-        frames_.push_back(std::move(frame));
+        usedHardware_ = gpu;
+        frames_.push_back(std::move(*frame));
         errors_ = 0;
     }
 

@@ -59,6 +59,30 @@ namespace
         EXPECT_EQ(parity::hevc::ParsePicture(Nal({0x26, 0x09, 0x80})).unsupported, "multi-layer bitstream");
     }
 
+    // Samsung labels its photos with the range extensions profile (4) though they use none of them: the
+    // parser reads the whole SPS, here past HRD parameters, to find that out.
+    TEST(HevcBitstream, RangeExtensionsProfileWithoutExtensionsIsMainOnly)
+    {
+        std::vector<uint8_t> stream = ReadTestFile(L"hrd.hevc");
+        size_t sps = 0;
+        for (size_t i = 0; i + 8 < stream.size() && sps == 0; ++i)
+        {
+            if (stream[i] == 0 && stream[i + 1] == 0 && stream[i + 2] == 1 && stream[i + 3] == 0x42)
+            {
+                sps = i + 3;
+            }
+        }
+        ASSERT_NE(sps, 0u);
+        ASSERT_EQ(stream[sps + 3], 0x01) << "profile_idc";
+        stream[sps + 3] = 0x04;
+        stream[sps + 4] = 0x08; // profile compatibility flag 4 only
+
+        const auto info = parity::hevc::ParseSequenceInfo(stream);
+        ASSERT_TRUE(info);
+        EXPECT_FALSE(info->usesExtensions);
+        EXPECT_EQ(info->width, 64u);
+    }
+
     TEST(HevcBitstream, DefaultScalingListsFollowTheStandard)
     {
         const auto lists = parity::hevc::ScalingLists::Default();

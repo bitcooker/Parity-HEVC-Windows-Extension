@@ -73,7 +73,9 @@ thin COM layer: it translates WIC calls into `Common` calls, and exceptions into
    gradients do not band. Scaled copies can also be requested as `32bppBGR`.
 4. **Pixels.** `CopyPixels` decodes on first use and caches the result in the decoder,
    shared by its frames; later calls copy the requested rectangle. libheif decodes grid
-   tiles in parallel and converts YCbCr to RGB using the picture's matrix coefficients.
+   tiles in parallel. 8-bit 4:2:0 pictures without alpha, what phones take, are decoded
+   to YCbCr and converted to RGB on all cores, sample for sample as libheif converts
+   them; others are converted by libheif.
    A picture coded as one HEVC image (older Samsung phones store 37 megapixels that way)
    is decoded with libde265's own threads instead, about 3.5 times faster.
 5. **Orientation.** HEIF transformations are part of the picture and are always applied.
@@ -98,7 +100,10 @@ thin COM layer: it translates WIC calls into `Common` calls, and exceptions into
    shape; an already decoded full picture; for reductions to half size or less, a decode
    to YCbCr whose planes are box-filtered to the target size before the conversion to
    RGB, saving most of the conversion; otherwise a full decode, box-filtered.
-   `GetThumbnail` returns the embedded thumbnail.
+   `GetThumbnail` returns the embedded thumbnail. Scaled pictures up to 1 megapixel of
+   large ones are also remembered process-wide (the last 8, by a hash of the file):
+   after a file changes (a rotation, say), Explorer asks for its thumbnail about five
+   times, each time through a new decoder.
 
 ## Threading and lifetime
 
@@ -157,9 +162,11 @@ fixed-function HEVC decoder (`D3D11_DECODER_PROFILE_HEVC_VLD_MAIN`/`MAIN10`).
   (ITU-T H.265 7.3) to fill `DXVA_PicParams_HEVC` and, with scaling lists,
   `DXVA_Qmatrix_HEVC`. Slices go to the GPU in the short format, which lets the GPU parse
   slice headers itself. Only what HEIF photos use is accepted: one intra (IRAP) picture,
-  4:2:0, 8 or 10 bits, Main, Main 10 or Main Still Picture tools. Anything else (4:4:4,
-  4:0:0 alpha planes, range extensions, references to other pictures) goes to libde265.
-  Values are range-checked so the GPU only sees well-formed parameters.
+  4:2:0, 8 or 10 bits, no extension tools. A profile label above Main 10 alone does not
+  matter: the SPS is read to its extension flag, as Samsung phones label their photos
+  with the range extensions profile. Anything else (4:4:4, 4:0:0 alpha planes, extension
+  tools, references to other pictures) goes to libde265. Values are range-checked so the
+  GPU only sees well-formed parameters.
 - **Device.** One Direct3D 11 device per process, on the adapter with the lowest power
   use that decodes HEVC Main (`DXGI_GPU_PREFERENCE_MINIMUM_POWER`), so laptops with a
   discrete GPU keep it asleep. Decoders with their surfaces are pooled by size, which
@@ -172,10 +179,9 @@ fixed-function HEVC decoder (`D3D11_DECODER_PROFILE_HEVC_VLD_MAIN`/`MAIN10`).
   thumbnails, small pictures). The registry value `HardwareDecoding` (DWORD) under
   `HKLM\SOFTWARE\Parity\HEVC Extension` set to 0 turns GPU decoding off.
 - **Result.** The GPU's samples are identical to libde265's on all test pictures and the
-  sample photos (`DecodeBench`). On the Intel Iris Xe reference machine full decodes take
-  0.29 instead of 0.64 s for 37-megapixel single pictures, 0.25 instead of 0.43 s for a
-  31-megapixel grid of 128 tiles, and 0.11 instead of 0.14 s for 12-megapixel iPhone
-  photos. The rest of the time is libheif's YCbCr-to-RGB conversion, which both paths share.
+  sample photos (`DecodeBench`). On the Intel Iris Xe reference machine full decodes
+  (with RGB conversion) take 0.32 instead of 0.56 s for a 37-megapixel grid, and 0.08
+  instead of 0.21 s for a 9-megapixel grid.
 
 ## Video decoder (ParityHevc.dll)
 
@@ -185,17 +191,25 @@ reordering.
 
 - **Backends:** pictures over one megapixel are decoded on the GPU (Direct3D 11 Video,
   through FFmpeg's hardware acceleration) when the GPU decodes their profile and size
-  (4:2:0 Main and Main 10), then copied to system memory; else, and for small pictures
-  such as HEIF tiles, on the CPU, with up to 8 frame threads for large ones. The GPU
-  path takes one thread, since each frame thread would need surfaces of its own.
-  `HardwareDecoding=0` (above) turns the GPU off.
+  (4:2:0 Main and Main 10); else, and for small pictures such as HEIF tiles, on the CPU,
+  with up to 8 frame threads for large ones. The GPU path takes one thread, since each
+  frame thread would need surfaces of its own. `HardwareDecoding=0` (above) turns the
+  GPU off.
+- **Direct3D 11:** the transform is `MF_SA_D3D11_AWARE`. Given the pipeline's DXGI device
+  manager (Media Player, Photos and other Media Engine players), it decodes on that
+  device (`GpuOutput`, with the manager's device lock) and copies each picture into a
+  texture of Media Foundation's sample allocator, without passing through system memory;
+  about 3 times faster to decode and seek. Software-decoded pictures, or a P010 stream
+  asked as NV12, are written into the textures from system memory. If the pipeline replaces
+  its device (after a driver reset), decoding starts over on the new one.
 - **Seeking:** a flush keeps the decoder and its GPU device; decoding restarts from the
   keyframe the source seeks to.
 - **Input:** `MFVideoFormat_HEVC`, `HEVC_ES` and `HVCF`, as Annex B byte stream or NAL
   units with 4-byte lengths; parameter sets from `MF_MT_MPEG_SEQUENCE_HEADER` and in-band.
   Each sample is one or more whole access units.
 - **Output:** NV12 for 8-bit and P010 for 10-bit streams (either can be chosen; the other
-  depth is converted), in system memory, caller-allocated or allocated by the decoder.
+  depth is converted), in the pipeline's textures or in system memory, caller-allocated or
+  allocated by the decoder.
   Odd sizes are padded to even and the display aperture is set; 4:0:0, 4:2:2 and 4:4:4
   are reduced to 4:2:0. A picture of a new size raises `MF_E_TRANSFORM_STREAM_CHANGE`.
 - **Registration:** `MFTRegister` (HKLM) for the video decoder category, and the

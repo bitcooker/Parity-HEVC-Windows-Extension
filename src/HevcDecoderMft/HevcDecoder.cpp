@@ -177,9 +177,10 @@ namespace parity::mft
         if (SUCCEEDED(MFCreateAttributes(&attributes_, 3)))
         {
             (void)attributes_->SetUINT32(MF_SA_D3D_AWARE, FALSE);
-            (void)attributes_->SetUINT32(MF_SA_D3D11_AWARE, FALSE);
+            (void)attributes_->SetUINT32(MF_SA_D3D11_AWARE, TRUE);
             (void)attributes_->SetUINT32(MFT_SUPPORT_DYNAMIC_FORMAT_CHANGE, TRUE);
         }
+        (void)MFCreateAttributes(&outputAttributes_, 4);
     }
 
     IFACEMETHODIMP HevcDecoder::GetStreamLimits(DWORD* inputMinimum, DWORD* inputMaximum, DWORD* outputMinimum,
@@ -223,6 +224,10 @@ namespace parity::mft
         *info = {};
         info->dwFlags = MFT_OUTPUT_STREAM_WHOLE_SAMPLES | MFT_OUTPUT_STREAM_SINGLE_SAMPLE_PER_BUFFER |
                         MFT_OUTPUT_STREAM_FIXED_SAMPLE_SIZE;
+        if (gpu_)
+        {
+            info->dwFlags |= MFT_OUTPUT_STREAM_PROVIDES_SAMPLES;
+        }
         GUID subtype = MFVideoFormat_NV12;
         if (outputType_)
         {
@@ -244,9 +249,12 @@ namespace parity::mft
         return E_NOTIMPL;
     }
 
-    IFACEMETHODIMP HevcDecoder::GetOutputStreamAttributes(DWORD, IMFAttributes**)
+    IFACEMETHODIMP HevcDecoder::GetOutputStreamAttributes(DWORD stream, IMFAttributes** attributes)
     {
-        return E_NOTIMPL;
+        RETURN_HR_IF_NULL(E_POINTER, attributes);
+        RETURN_HR_IF(MF_E_INVALIDSTREAMNUMBER, stream != 0);
+        RETURN_HR_IF_NULL(E_OUTOFMEMORY, outputAttributes_);
+        return outputAttributes_.CopyTo(attributes);
     }
 
     IFACEMETHODIMP HevcDecoder::DeleteInputStream(DWORD)
@@ -386,6 +394,10 @@ namespace parity::mft
         if ((flags & MFT_SET_TYPE_TEST_ONLY) == 0)
         {
             outputType_ = MakeOutputType(subtype);
+            if (gpu_)
+            {
+                gpu_->ResetAllocator(); // textures of the new type
+            }
         }
         return S_OK;
     }
@@ -461,8 +473,23 @@ namespace parity::mft
             }
             return S_OK;
         case MFT_MESSAGE_SET_D3D_MANAGER:
-            // System memory only; the pipeline then converts or uploads as needed.
-            return parameter == 0 ? S_OK : E_NOTIMPL;
+        {
+            // The pipeline's Direct3D 11 device, or none (system memory). A decoder already started
+            // starts over on it; this comes before the first input.
+            std::unique_ptr<GpuOutput> gpu;
+            if (parameter != 0)
+            {
+                RETURN_IF_FAILED(GpuOutput::Create(reinterpret_cast<IUnknown*>(parameter), gpu));
+            }
+            pending_.reset();
+            decoder_.reset();
+            gpu_ = std::move(gpu);
+            if (inputType_)
+            {
+                StartDecoder();
+            }
+            return S_OK;
+        }
         case MFT_MESSAGE_NOTIFY_BEGIN_STREAMING:
         case MFT_MESSAGE_NOTIFY_END_STREAMING:
         case MFT_MESSAGE_NOTIFY_START_OF_STREAM:
@@ -485,6 +512,7 @@ namespace parity::mft
         RETURN_HR_IF(E_INVALIDARG, flags != 0);
         const std::lock_guard lock(mutex_);
         RETURN_HR_IF(MF_E_TRANSFORM_TYPE_NOT_SET, !inputType_ || !outputType_ || !decoder_);
+        RETURN_IF_FAILED(FollowDevice());
         RETURN_HR_IF(MF_E_NOTACCEPTING, pending_ || decoder_->Busy());
 
         LONGLONG time = 0;
@@ -520,6 +548,7 @@ namespace parity::mft
         buffers[0].pEvents = nullptr;
         const std::lock_guard lock(mutex_);
         RETURN_HR_IF(MF_E_TRANSFORM_TYPE_NOT_SET, !inputType_ || !decoder_);
+        RETURN_IF_FAILED(FollowDevice());
 
         std::optional<hevc::DecodedFrame> frame = std::move(pending_);
         pending_.reset();
@@ -554,7 +583,7 @@ namespace parity::mft
             }
             return MF_E_TRANSFORM_TYPE_NOT_SET;
         }
-        return WriteSample(*frame, buffers[0]);
+        return gpu_ ? WriteTexture(*frame, buffers[0]) : WriteSample(*frame, buffers[0]);
     }
     catch (...)
     {
@@ -627,8 +656,24 @@ namespace parity::mft
         const bool tile = IsSmall(width_, height_);
         const int threads = tile ? 0 : static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
         decoder_ = std::make_unique<hevc::StreamDecoder>(threads, sequenceHeader_,
-                                                         !tile && HardwareDecodingEnabled());
+                                                         !tile && HardwareDecodingEnabled(),
+                                                         gpu_ ? &gpu_->Device() : nullptr);
         discontinuity_ = true;
+    }
+
+    HRESULT HevcDecoder::FollowDevice()
+    {
+        if (!gpu_ || !gpu_->DeviceReplaced())
+        {
+            return S_OK;
+        }
+        std::unique_ptr<GpuOutput> gpu;
+        RETURN_IF_FAILED(GpuOutput::Create(gpu_->Manager(), gpu));
+        pending_.reset();
+        decoder_.reset(); // holds the old device
+        gpu_ = std::move(gpu);
+        StartDecoder();
+        return S_OK;
     }
 
     HRESULT HevcDecoder::WriteSample(const hevc::DecodedFrame& frame, MFT_OUTPUT_DATA_BUFFER& output)
@@ -637,8 +682,6 @@ namespace parity::mft
         RETURN_IF_FAILED(outputType_->GetGUID(MF_MT_SUBTYPE, &subtype));
         const bool p010 = subtype == MFVideoFormat_P010;
         const DWORD size = SampleSize(subtype);
-        const uint32_t width = PaddedWidth();
-        const uint32_t height = PaddedHeight();
 
         ComPtr<IMFSample> sample = output.pSample;
         ComPtr<IMFMediaBuffer> buffer;
@@ -652,10 +695,64 @@ namespace parity::mft
         {
             RETURN_IF_FAILED(sample->GetBufferByIndex(0, &buffer));
         }
+        RETURN_IF_FAILED(FillBuffer(frame, buffer.Get(), p010));
+        RETURN_IF_FAILED(StampSample(frame, sample.Get()));
+        if (!output.pSample)
+        {
+            output.pSample = sample.Detach();
+        }
+        return S_OK;
+    }
+
+    HRESULT HevcDecoder::WriteTexture(hevc::DecodedFrame& frame, MFT_OUTPUT_DATA_BUFFER& output)
+    {
+        GUID subtype = MFVideoFormat_NV12;
+        RETURN_IF_FAILED(outputType_->GetGUID(MF_MT_SUBTYPE, &subtype));
+        const bool p010 = subtype == MFVideoFormat_P010;
+
+        ComPtr<IMFSample> sample;
+        const HRESULT allocated = gpu_->Allocate(outputType_.Get(), outputAttributes_.Get(), &sample);
+        if (allocated == MF_E_SAMPLEALLOCATOR_EMPTY)
+        {
+            // Every texture is held: the picture is kept for the next call.
+            pending_ = std::move(frame);
+        }
+        RETURN_IF_FAILED(allocated);
+
+        HRESULT copied = S_FALSE;
+        if (frame.texture != nullptr)
+        {
+            copied = gpu_->Copy(frame, sample.Get(), PaddedWidth(), PaddedHeight());
+            RETURN_IF_FAILED(copied);
+        }
+        if (copied == S_FALSE)
+        {
+            // Decoded in software, or in another format than asked: through system memory.
+            RETURN_HR_IF(E_FAIL, !hevc::StreamDecoder::Download(frame));
+            ComPtr<IMFMediaBuffer> buffer;
+            RETURN_IF_FAILED(sample->GetBufferByIndex(0, &buffer));
+            RETURN_IF_FAILED(FillBuffer(frame, buffer.Get(), p010));
+        }
+        else
+        {
+            ComPtr<IMFMediaBuffer> buffer;
+            RETURN_IF_FAILED(sample->GetBufferByIndex(0, &buffer));
+            RETURN_IF_FAILED(buffer->SetCurrentLength(SampleSize(subtype)));
+        }
+        RETURN_IF_FAILED(StampSample(frame, sample.Get()));
+        output.pSample = sample.Detach();
+        return S_OK;
+    }
+
+    HRESULT HevcDecoder::FillBuffer(const hevc::DecodedFrame& frame, IMFMediaBuffer* buffer, bool p010)
+    {
+        const DWORD size = SampleSize(p010 ? MFVideoFormat_P010 : MFVideoFormat_NV12);
+        const uint32_t width = PaddedWidth();
+        const uint32_t height = PaddedHeight();
 
         // A 2-D buffer has its own pitch; a plain buffer gets the default one.
         ComPtr<IMF2DBuffer2> buffer2d;
-        if (SUCCEEDED(buffer.As(&buffer2d)))
+        if (SUCCEEDED(buffer->QueryInterface(IID_PPV_ARGS(&buffer2d))))
         {
             BYTE* scanline = nullptr;
             LONG pitch = 0;
@@ -680,8 +777,11 @@ namespace parity::mft
             const LONG pitch = static_cast<LONG>(width * (p010 ? 2 : 1));
             Convert(frame, p010, width, height, data, pitch, data + static_cast<ptrdiff_t>(pitch) * height);
         }
-        RETURN_IF_FAILED(buffer->SetCurrentLength(size));
+        return buffer->SetCurrentLength(size);
+    }
 
+    HRESULT HevcDecoder::StampSample(const hevc::DecodedFrame& frame, IMFSample* sample)
+    {
         RETURN_IF_FAILED(sample->SetSampleTime(frame.timestamp));
         if (duration_ > 0)
         {
@@ -692,10 +792,6 @@ namespace parity::mft
         {
             RETURN_IF_FAILED(sample->SetUINT32(MFSampleExtension_Discontinuity, TRUE));
             discontinuity_ = false;
-        }
-        if (!output.pSample)
-        {
-            output.pSample = sample.Detach();
         }
         return S_OK;
     }
