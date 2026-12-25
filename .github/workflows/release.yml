@@ -1,13 +1,16 @@
-# Publishes a GitHub Release: pushing a tag vX.Y.Z builds the setup with installer.yml and creates the
-# release with the setup, the MSI and their SHA-256 checksums, described in notes made from
-# .github/release-notes.md plus GitHub's generated list of changes.
+# Publishes a GitHub Release with the setup, the MSI and their SHA-256 checksums, described in notes made
+# from .github/release-notes.md plus GitHub's generated list of changes.
 #
-# The version is version.txt. The tag must match it before anything is built, and the built binaries and
-# setup (version.txt plus the build number) must match the tag before anything is published, so the
-# release, the installer and the installed app always carry the same version.
+# Two ways to start it:
+# - By hand (Actions > Release > Run workflow): nothing to type. It releases version.txt if that version has
+#   no tag yet, and otherwise the next version (patch by default; minor or major to choose). If the version
+#   changes, it commits version.txt ("chore: release X.Y.Z") to the selected branch, then tags that commit,
+#   builds it and publishes. A version can also be given explicitly.
+# - By pushing a tag vX.Y.Z that matches version.txt, for example with tools/Bump-Version.ps1 -Push.
 #
-#   tools/Bump-Version.ps1 0.2.0 -Push                         # sets version.txt, commits, tags, pushes
-#   gh workflow run release.yml -f tag=v0.2.0 -f draft=true    # by hand, for example as a draft to check
+# The tag must match version.txt before anything is built, and the built binaries and setup (version.txt plus
+# the build number) must match the tag before anything is published, so the release, the installer and the
+# installed app always carry the same version.
 #
 # The repository is private, so releases are visible only to people with access to it (docs/legal.md).
 name: Release
@@ -17,11 +20,17 @@ on:
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Tag to release, vX.Y.Z (created at the selected branch''s commit if it does not exist)'
-        required: true
+      bump:
+        description: 'Next version, from version.txt (used as it is while it has no release yet)'
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: 'Or this exact version, X.Y.Z (optional)'
+        type: string
+        default: ''
       draft:
-        description: 'Create the release as a draft (not published, no tag created)'
+        description: 'Create the release as a draft (tagged when published)'
         type: boolean
         default: false
 
@@ -29,68 +38,115 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  check:
+  prepare:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Check the tag against the version
+      - name: Choose the version
         id: version
         shell: bash
         env:
-          TAG: ${{ github.event.inputs.tag || github.ref_name }}
           GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BUMP: ${{ inputs.bump }}
+          REQUESTED: ${{ inputs.version }}
+          DRAFT: ${{ inputs.draft }}
         run: |
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::The tag must look like v1.2.3, not '$TAG'."
-            exit 1
-          fi
-          version="${TAG#v}"
-          file=$(tr -d '[:space:]' < version.txt)
-          if [[ "$version" != "$file" ]]; then
-            echo "::error::Tag $TAG does not match version.txt ($file) at this commit. Set the version with tools/Bump-Version.ps1."
-            exit 1
-          fi
-          # A manual run builds the selected commit; an existing tag must point at that same commit.
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            tagged=$(git rev-list -n 1 "$TAG")
-            if [[ "$tagged" != "$GITHUB_SHA" ]]; then
-              echo "::error::Tag $TAG points at $tagged, not at the commit being built ($GITHUB_SHA)."
+          set -euo pipefail
+          semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          current=$(tr -d '[:space:]' < version.txt)
+          [[ "$current" =~ $semver ]] || { echo "::error::version.txt holds '$current', not X.Y.Z."; exit 1; }
+
+          if [[ "$EVENT" == push ]]; then
+            tag="$GITHUB_REF_NAME"
+            version="${tag#v}"
+            if [[ "$version" != "$current" ]]; then
+              echo "::error::Tag $tag does not match version.txt ($current) at the tagged commit."
+              exit 1
+            fi
+          else
+            if [[ -n "$REQUESTED" ]]; then
+              version="${REQUESTED#v}"
+              [[ "$version" =~ $semver ]] || { echo "::error::'$REQUESTED' is not X.Y.Z."; exit 1; }
+            elif ! git rev-parse -q --verify "refs/tags/v$current" >/dev/null; then
+              version="$current"   # version.txt has not been released yet
+            else
+              IFS=. read -r major minor patch <<< "$current"
+              case "$BUMP" in
+                major) version="$((major + 1)).0.0" ;;
+                minor) version="$major.$((minor + 1)).0" ;;
+                *)     version="$major.$minor.$((patch + 1))" ;;
+              esac
+            fi
+            lowest=$(printf '%s\n%s\n' "$current" "$version" | sort -V | head -n 1)
+            if [[ "$lowest" != "$current" ]]; then
+              echo "::error::$version is lower than version.txt ($current)."
+              exit 1
+            fi
+            tag="v$version"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "::error::Tag $tag exists already."
               exit 1
             fi
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::error::A release $TAG exists already."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::A release $tag exists already."
             exit 1
           fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          if [[ "$EVENT" != push ]]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            if [[ "$version" != "$current" ]]; then
+              echo "$version" > version.txt
+              git add version.txt
+              git commit -q -m "chore: release $version"
+              git push origin "HEAD:$GITHUB_REF_NAME"
+            fi
+            if [[ "$DRAFT" != true ]]; then
+              git tag -a "$tag" -m "Parity HEVC Extension $version"
+              git push origin "$tag"
+            fi
+          fi
+
+          sha=$(git rev-parse HEAD)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Releasing **$tag** from ${sha:0:7} (version.txt was $current)." >> "$GITHUB_STEP_SUMMARY"
 
   build:
-    needs: check
+    needs: prepare
     uses: ./.github/workflows/installer.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
 
   release:
-    needs: [check, build]
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ needs.check.outputs.tag }}
-      VERSION: ${{ needs.check.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      SHA: ${{ needs.prepare.outputs.sha }}
       BUILT: ${{ needs.build.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ParityHevcExtension-setup
           path: artifact
@@ -126,10 +182,10 @@ jobs:
       - name: Create the release
         shell: bash
         env:
-          DRAFT: ${{ github.event.inputs.draft == 'true' && '--draft' || '' }}
+          DRAFT: ${{ inputs.draft && '--draft' || '' }}
         run: |
           gh release create "$TAG" $DRAFT \
-            --target "$GITHUB_SHA" \
+            --target "$SHA" \
             --title "Parity HEVC Extension $VERSION" \
             --notes-file notes.md --generate-notes \
             "assets/$SETUP#Setup (recommended): runtime, extension and HEIF Image Extension" \

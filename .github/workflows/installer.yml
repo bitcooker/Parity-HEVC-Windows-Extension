@@ -9,6 +9,11 @@ name: Installer
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      ref:
+        description: 'Commit to build (default: the commit the workflow runs for)'
+        type: string
+        default: ''
     outputs:
       version:
         description: 'Version of the built binaries and setup, MAJOR.MINOR.PATCH.BUILD'
@@ -28,14 +33,15 @@ jobs:
       VCPKG_BINARY_SOURCES: 'clear;files,C:\vcpkg-cache,readwrite'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.ref }}
           # The build number is the number of commits, so the whole history is needed.
           fetch-depth: 0
 
       - name: Restore the vcpkg binary cache
         id: vcpkg-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: C:\vcpkg-cache
           key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'triplets/**') }}
@@ -59,7 +65,7 @@ jobs:
       # Saved even when the build fails afterwards, so that the dependencies are not built again.
       - name: Save the vcpkg binary cache
         if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: C:\vcpkg-cache
           key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'triplets/**') }}
@@ -90,7 +96,7 @@ jobs:
           "Built version **$version**" | Out-File $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Upload the setup
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ParityHevcExtension-setup
           path: |

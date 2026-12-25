@@ -83,20 +83,29 @@ higher ones. A version is therefore written like `0.2.0.57`.
 | The setup window, Settings > Apps | `0.2.0.57`: `tools/Build-Installer.ps1` reads it from the built binaries, after checking that all four agree with each other and with `version.txt` |
 | The release | Tag `v0.2.0`, title *Parity HEVC Extension 0.2.0*, assets `…-0.2.0-…`, notes with the build `0.2.0.57` |
 
-**Making a release:**
+**Making a release**, either way:
 
-```powershell
-tools/Bump-Version.ps1 0.2.0 -Push
-```
+- **On GitHub:** Actions > Release > *Run workflow* > *Run workflow*. Nothing has to be
+  typed: it releases the version in `version.txt` if that has no release yet, and otherwise
+  the next one (*patch* by default, or *minor* or *major*); an exact version can be given
+  instead. If the version changes, the workflow commits `version.txt`
+  (*chore: release X.Y.Z*, by github-actions) to the selected branch, tags the commit,
+  builds it and publishes the release. With *draft*, the release is not published and the
+  tag is created only when you publish it.
+- **Locally:** `tools/Bump-Version.ps1 0.2.0 -Push` writes `0.2.0` to `version.txt`, commits
+  *chore: release 0.2.0* (signed, if Git signs your commits), creates the annotated tag
+  `v0.2.0` and pushes both; the pushed tag starts the release workflow. Without `-Push` it
+  stops before pushing (`git push --atomic origin HEAD v0.2.0` then).
 
-This writes `0.2.0` to `version.txt`, commits *chore: release 0.2.0*, creates the annotated
-tag `v0.2.0` on that commit and pushes both, which starts the release workflow. Without
-`-Push` it stops before pushing (`git push --atomic origin HEAD v0.2.0` then). The workflow
-refuses to publish unless the tag matches `version.txt` at the tagged commit (checked
-before building) and the built setup and binaries carry that version (checked after
-building), so the release, the installer and the installed app cannot disagree. Increase
-MAJOR for incompatible changes, MINOR for new features and PATCH for fixes; Windows
+Either way, the workflow refuses to publish unless the tag matches `version.txt` at the
+tagged commit (checked before building) and the built setup and binaries carry that
+version (checked after building), so the release, the installer and the installed app
+cannot disagree. Pull after a release made on GitHub, since it may have committed
+`version.txt`.
+
+Increase MAJOR for incompatible changes, MINOR for new features and PATCH for fixes; Windows
 Installer upgrades compare only these three parts, and any build replaces any other of the
 same or an older version.
+
 The repository is private, so artifacts and releases are visible only to its owner and
 collaborators: the setup is not published ([docs/legal.md](../docs/legal.md)).

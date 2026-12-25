@@ -148,8 +148,9 @@ also opens in Visual Studio.
 
 **Versions and releases:** the version (`MAJOR.MINOR.PATCH`) is kept only in `version.txt`;
 every build adds the number of commits as a fourth part (for example `0.2.0.57`), which the
-binaries, the setup and Settings > Apps all show. `tools/Bump-Version.ps1 0.2.0 -Push` sets
-the version, commits, tags `v0.2.0` and pushes; the *Release* workflow then builds and
+binaries, the setup and Settings > Apps all show. To release, run *Actions > Release* on
+GitHub (it picks the next version itself), or `tools/Bump-Version.ps1 0.2.0 -Push` locally;
+the *Release* workflow then builds and
 publishes the setup, the MSI and checksums, after checking that the tag, `version.txt` and
 the built files agree. *Actions > Installer* builds and tests a setup without releasing it
 ([installer/README.md](installer/README.md#versioning-and-releases)).
