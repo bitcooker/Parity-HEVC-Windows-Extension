@@ -197,6 +197,58 @@ namespace
         EXPECT_FALSE(decoder.Busy());
     }
 
+    // Each picture's samples as planar Y, Cb, Cr values, whatever the layout they were decoded to.
+    std::vector<std::vector<uint8_t>> Samples(parity::hevc::StreamDecoder& decoder)
+    {
+        std::vector<std::vector<uint8_t>> pictures;
+        while (auto frame = decoder.NextFrame())
+        {
+            std::vector<uint8_t> samples;
+            for (uint32_t y = 0; y < frame->height; ++y)
+            {
+                const uint8_t* row = frame->planes[0] + frame->strides[0] * y;
+                samples.insert(samples.end(), row, row + frame->width);
+            }
+            const uint32_t step = frame->interleavedChroma ? 2 : 1;
+            for (int c = 1; c <= 2; ++c)
+            {
+                const uint8_t* plane = frame->interleavedChroma ? frame->planes[1] + c - 1 : frame->planes[c];
+                const size_t stride = frame->strides[frame->interleavedChroma ? 1 : c];
+                for (uint32_t y = 0; y < frame->chromaHeight; ++y)
+                {
+                    for (uint32_t x = 0; x < frame->chromaWidth; ++x)
+                    {
+                        samples.push_back(plane[stride * y + step * x]);
+                    }
+                }
+            }
+            pictures.push_back(std::move(samples));
+        }
+        return pictures;
+    }
+
+    TEST(HevcStreamDecoder, DecodesTheSameOnTheGpu)
+    {
+        const std::vector<uint8_t> stream = ReadTestFile(L"video-hd.hevc");
+        ASSERT_FALSE(stream.empty());
+        parity::hevc::StreamDecoder gpu(4, {}, true);
+        parity::hevc::StreamDecoder software(4, {});
+        std::vector<std::vector<uint8_t>> expected;
+        std::vector<std::vector<uint8_t>> actual;
+        for (auto* decoder : {&gpu, &software})
+        {
+            ASSERT_TRUE(decoder->Push(stream, 0));
+            decoder->Drain();
+            (decoder == &gpu ? actual : expected) = Samples(*decoder);
+        }
+        if (!gpu.UsesHardware())
+        {
+            GTEST_SKIP() << "no GPU with HEVC decoding";
+        }
+        ASSERT_EQ(expected.size(), 10u);
+        EXPECT_TRUE(actual == expected);
+    }
+
     TEST(HevcStreamDecoder, ReadsTheSequenceParameters)
     {
         const auto info = parity::hevc::ParseSequenceInfo(ReadTestFile(L"video-8bit.hevc"));

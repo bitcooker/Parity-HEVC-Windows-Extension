@@ -22,8 +22,8 @@
 namespace parity::mft
 {
     // A synchronous Media Foundation decoder for HEVC (MFVideoFormat_HEVC, HEVC_ES and HVCF): Annex B
-    // or length-prefixed input, NV12 or P010 output in system memory, decoded by libde265. Serves video
-    // players and Microsoft's HEIF decoder, which Paint uses.
+    // or length-prefixed input, NV12 or P010 output in system memory, decoded by FFmpeg on the GPU or in
+    // software. Serves video players and Microsoft's HEIF decoder, which Paint uses.
     class __declspec(uuid("8E3A6C19-4D27-4B5E-9F08-2C71D4A6B953")) HevcDecoder final
         : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
                                               IMFTransform>

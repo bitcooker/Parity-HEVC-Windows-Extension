@@ -52,9 +52,10 @@ get an HEVC decoder.
 
 **Video**
 
-- An **HEVC decoder for Media Foundation** for Windows' Media Player and other video
-  players (8- and 10-bit, software decoding), and an **HEVC encoder** that Windows' HEIF
-  encoder and video apps can use.
+- An **HEVC decoder for Media Foundation** for Windows' Media Player, Photos and other video
+  players (8- and 10-bit), decoding on the GPU when it can (FFmpeg, Direct3D 11) and on
+  all CPU cores otherwise, and an **HEVC encoder** that Windows' HEIF encoder and video apps
+  can use.
 
 **Setup**
 
@@ -67,7 +68,7 @@ What is not handled, and why: [docs/limitations.md](docs/limitations.md).
 
 - 64-bit Windows 10 or 11.
 - Optional: a GPU with HEVC decoding through Direct3D 11 (most current Intel, AMD and NVIDIA
-  GPUs), for faster decoding of large photos.
+  GPUs), for faster decoding of large photos and video.
 
 The setup installs the rest when it is missing: the Microsoft Visual C++ 2015-2022
 Redistributable (x64), and Microsoft's free **HEIF Image Extension** from the Microsoft
@@ -107,7 +108,7 @@ Optional registry values, all under `Software\Parity\HEVC Extension`:
 
 | Value | Where | Type | Effect |
 |---|---|---|---|
-| `HardwareDecoding` | HKLM | DWORD | `0` turns GPU decoding off (applies to the next file opened). |
+| `HardwareDecoding` | HKLM | DWORD | `0` turns GPU decoding off, for photos and video (applies to the next file opened). |
 | `EncoderQpOffset` | HKCU or HKLM | DWORD | How much coarser than Windows asks the HEVC encoder saves: default `5` (saved photos keep about their original size); `0` uses Windows' setting, which makes files 35-60 % larger; may be negative. |
 | `MicrosoftDecoderApps` | HKCU or HKLM | multi-string | Programs that read HEIC through Microsoft's decoder instead, so that their edits keep EXIF; default `Photos.exe`; empty turns it off. |
 
@@ -142,9 +143,9 @@ tools/Build.ps1 -Configuration Debug     # Debug build
 tools/Build-Installer.ps1                # setup and MSI (out\installer)
 ```
 
-The first build compiles the dependencies (libheif, libde265, x265, WIL, GoogleTest)
-through vcpkg ([vcpkg.json](vcpkg.json)), which takes a while. `ParityHevcExtension.sln`
-also opens in Visual Studio.
+The first build compiles the dependencies (FFmpeg, libheif, libde265, x265, WIL, GoogleTest)
+through vcpkg ([vcpkg.json](vcpkg.json)), which takes a while (FFmpeg alone about 15
+minutes). `ParityHevcExtension.sln` also opens in Visual Studio.
 
 **Versions and releases:** the version (`MAJOR.MINOR.PATCH`) is kept only in `version.txt`;
 every build adds the number of commits as a fourth part (for example `0.2.0.57`), which the
@@ -175,7 +176,7 @@ flowchart LR
     wic --> heif["ParityHeif.dll<br/>WIC decoder + metadata"]
     heif --> libheif["libheif"] --> hevc["HEVC decoding:<br/>GPU (D3D11 video) or libde265"]
     paint["Paint, Photos"] --> msheif["Microsoft's HEIF decoder<br/>and encoder"]
-    msheif --> mf["Media Foundation"] --> hevcdll["ParityHevc.dll<br/>HEVC decoder (libde265)<br/>HEVC encoder (x265)"]
+    msheif --> mf["Media Foundation"] --> hevcdll["ParityHevc.dll<br/>HEVC decoder (FFmpeg: GPU or CPU)<br/>HEVC encoder (x265)"]
     players["Video players"] --> mf
     explorer["Explorer Rotate right / left"] --> wrapper["ParityHeif.dll<br/>stands in for Photo Viewer's handler"]
     wrapper --> rotate["ParityRotate.exe<br/>lossless rotation"]
@@ -233,7 +234,7 @@ version. It is distributed in the hope that it will be useful, but WITHOUT ANY W
 without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 See [LICENSE](LICENSE).
 
-It includes x265 (GPL-2.0-or-later), libheif (LGPL-3.0-or-later), libde265
-(LGPL-3.0-only) and the Windows Implementation Libraries (MIT):
+It includes x265 (GPL-2.0-or-later), FFmpeg (LGPL-2.1-or-later), libheif (LGPL-3.0-or-later),
+libde265 (LGPL-3.0-only) and the Windows Implementation Libraries (MIT):
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). HEVC patents are not covered by any of
 these licences: [docs/legal.md](docs/legal.md).

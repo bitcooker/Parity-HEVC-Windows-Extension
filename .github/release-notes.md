@@ -46,7 +46,7 @@ Details: `installer/README.md`.
 ## Requirements
 
 64-bit Windows 10 or 11. A GPU with HEVC decoding (such as Intel Iris Xe) speeds up large
-photos; without one, decoding runs on the CPU.
+photos and video; without one, decoding runs on the CPU.
 
 ## Checksums (SHA-256)
 

@@ -118,9 +118,11 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
   `tools/Install.ps1` only to the user running it. Other users of a script installation can run
   `regsvr32 /n /i:user "%ProgramFiles%\Parity HEVC Extension\ParityHevc.dll"` (no administrator
   needed).
-- **Video is decoded in software** (libde265, a few threads): fine for phone videos up to
-  1080p, slow for 4K. The GPU path (phase 6) handles single intra pictures only, not
-  video with references.
+- **Video is decoded on the GPU** only for 4:2:0 Main and Main 10 streams that the GPU
+  takes; others (4:2:2, 4:4:4, 12-bit, or no usable GPU) are decoded on the CPU. Decoded
+  frames are copied to system memory, which costs about 6 ms of CPU per 4K 10-bit frame;
+  on an Intel Iris Xe, 4K plays at about 70 frames per second, 1080p at 250. Seeking
+  decodes every frame from the previous keyframe (about 1 s for 8 s of 1080p).
 - **Paint is slower than the other viewers,** and so is Photos, which reads HEIC through
   Microsoft's decoder to keep metadata when saving (see findings): Microsoft's HEIF
   decoder sends a grid's tiles to the video decoder one at a time, so a 12-megapixel

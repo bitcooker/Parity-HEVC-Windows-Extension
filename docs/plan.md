@@ -108,6 +108,9 @@ in phase 4, before the optional work.
   busy), Microsoft's HEIF decoder decodes photos through it and Paint opens HEIC. Paint
   needs a per-user preferred-decoder entry, which installation writes; how Media
   Foundation picks decoders is in [limitations.md](limitations.md).
+- **Later:** software decoding made seeking slow (keyframes several seconds apart), so
+  video decoding moved to FFmpeg, on the GPU when it can
+  ([adr/0004](adr/0004-ffmpeg-video-decoding.md)).
 
 ## Phase 9: Lossless rotation
 

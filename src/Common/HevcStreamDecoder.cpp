@@ -5,77 +5,217 @@
 
 #include "HevcBitstream.h"
 
-#include <libde265/de265.h>
+#include <d3d11.h>
+
+extern "C"
+{
+#include <libavcodec/avcodec.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
+#include <libavutil/log.h>
+#include <libavutil/pixdesc.h>
+}
 
 #include <algorithm>
-#include <climits>
 #include <cstring>
+#include <mutex>
 #include <new>
+#include <stdexcept>
+
+#pragma comment(lib, "dxguid.lib")
 
 namespace parity::hevc
 {
     namespace
     {
         // Larger pictures are refused: 8K video is 33 megapixels, HEIF tiles are far smaller.
-        constexpr uint32_t kMaxPixels = 16384u * 16384u;
-        constexpr uint32_t kMaxNalBytes = 64u << 20;
+        constexpr int64_t kMaxPixels = 16384ll * 16384ll;
+        constexpr size_t kMaxInputBytes = 64u << 20;
+        // Smaller pictures, such as HEIF tiles, are decoded faster than the GPU is set up.
+        constexpr uint64_t kSmallPicture = 1024u * 1024u;
         // A stuck decoder must not loop forever on hostile data.
         constexpr int kMaxDecodeSteps = 100000;
+        constexpr int kMaxHardwareErrors = 16;
 
-        // A picture this decoder cannot hand on (mixed bit depths, missing planes).
-        struct UnusablePicture
-        {
-        };
-
-        DecodedFrame CopyPicture(const de265_image* image)
-        {
-            DecodedFrame frame;
-            frame.chroma = static_cast<int>(de265_get_chroma_format(image));
-            frame.bitDepth = de265_get_bits_per_pixel(image, 0);
-            frame.width = static_cast<uint32_t>(std::max(0, de265_get_image_width(image, 0)));
-            frame.height = static_cast<uint32_t>(std::max(0, de265_get_image_height(image, 0)));
-            frame.timestamp = de265_get_image_PTS(image);
-            frame.primaries = static_cast<uint16_t>(de265_get_image_colour_primaries(image));
-            frame.transfer = static_cast<uint16_t>(de265_get_image_transfer_characteristics(image));
-            frame.matrix = static_cast<uint16_t>(de265_get_image_matrix_coefficients(image));
-            frame.fullRange = de265_get_image_full_range_flag(image) != 0;
-            const int planes = frame.chroma == 0 ? 1 : 3;
-            const size_t bytes = frame.BytesPerSample();
-            for (int c = 0; c < planes; ++c)
+        AVPixelFormat ChooseFormat(AVCodecContext* context, const AVPixelFormat* formats)        {
+            const bool large = uint64_t(std::max(context->coded_width, 0)) *
+                                   uint64_t(std::max(context->coded_height, 0)) >
+                               kSmallPicture;
+            AVPixelFormat software = AV_PIX_FMT_NONE;
+            for (const AVPixelFormat* format = formats; *format != AV_PIX_FMT_NONE; ++format)
             {
-                // Luma and chroma may differ in bit depth in theory; no real stream does that.
-                if (de265_get_bits_per_pixel(image, c) != frame.bitDepth)
+                if (*format == AV_PIX_FMT_D3D11 && large)
                 {
-                    throw UnusablePicture{};
+                    return *format;
                 }
-                int stride = 0;
-                const uint8_t* source = de265_get_image_plane(image, c, &stride);
-                const int width = de265_get_image_width(image, c);
-                const int height = de265_get_image_height(image, c);
-                if (source == nullptr || width <= 0 || height <= 0 || stride < width * static_cast<int>(bytes))
+                const AVPixFmtDescriptor* descriptor = av_pix_fmt_desc_get(*format);
+                // Not the alpha format of multi-layer streams: the picture is what is shown.
+                if (software == AV_PIX_FMT_NONE && descriptor &&
+                    (descriptor->flags & (AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_ALPHA)) == 0)
                 {
-                    throw UnusablePicture{};
-                }
-                const size_t rowBytes = static_cast<size_t>(width) * bytes;
-                frame.strides[c] = rowBytes;
-                frame.planes[c].resize(rowBytes * static_cast<size_t>(height));
-                for (int y = 0; y < height; ++y)
-                {
-                    std::memcpy(frame.planes[c].data() + rowBytes * y, source + static_cast<size_t>(stride) * y,
-                                rowBytes);
-                }
-                if (c == 1)
-                {
-                    frame.chromaWidth = static_cast<uint32_t>(width);
-                    frame.chromaHeight = static_cast<uint32_t>(height);
+                    software = *format;
                 }
             }
-            return frame;
+            return software;
+        }
+
+        // Whether the GPU of FFmpeg's Direct3D 11 'device' decodes streams like 'info'. FFmpeg would
+        // otherwise fall back to software only after opening, without the threads.
+        bool GpuDecodes(const AVBufferRef& device, const SequenceInfo& info)
+        {
+            if (info.chromaFormatIdc != 1 || (info.bitDepth != 8 && info.bitDepth != 10))
+            {
+                return false;
+            }
+            const auto* context = reinterpret_cast<const AVHWDeviceContext*>(device.data);
+            const auto* d3d11 = static_cast<const AVD3D11VADeviceContext*>(context->hwctx);
+            const bool eightBits = info.bitDepth == 8;
+            const D3D11_VIDEO_DECODER_DESC description{
+                eightBits ? D3D11_DECODER_PROFILE_HEVC_VLD_MAIN : D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10, info.width,
+                info.height, eightBits ? DXGI_FORMAT_NV12 : DXGI_FORMAT_P010};
+            UINT configurations = 0;
+            return SUCCEEDED(d3d11->video_device->GetVideoDecoderConfigCount(&description, &configurations)) &&
+                   configurations > 0;
+        }
+
+        // Positions of the start codes (with their leading zero byte, if any) of an Annex B stream.
+        std::vector<size_t> FindStartCodes(std::span<const uint8_t> data)
+        {
+            std::vector<size_t> starts;
+            for (size_t i = 0; i + 2 < data.size(); ++i)
+            {
+                if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1)
+                {
+                    starts.push_back(i > 0 && data[i - 1] == 0 ? i - 1 : i);
+                    i += 2;
+                }
+            }
+            return starts;
+        }
+
+        // Splits an Annex B stream into access units, which FFmpeg takes one per packet.
+        std::vector<std::span<const uint8_t>> AccessUnits(std::span<const uint8_t> data)
+        {
+            std::vector<std::span<const uint8_t>> units;
+            const std::vector<size_t> starts = FindStartCodes(data);
+            if (starts.empty())
+            {
+                return units;
+            }
+            size_t unit = 0;
+            bool sawSlice = false;
+            for (const size_t start : starts)
+            {
+                const size_t header = start + (data[start + 2] == 1 ? 3 : 4);
+                if (header + 2 >= data.size())
+                {
+                    continue;
+                }
+                const int type = (data[header] >> 1) & 0x3F;
+                const bool slice = type < 32;
+                // A new picture starts with a first slice segment, or with what only precedes one.
+                const bool first = slice ? (data[header + 2] & 0x80) != 0
+                                         : (type >= 32 && type <= 35) || type == 39 || (type >= 41 && type <= 44) ||
+                                               (type >= 48 && type <= 55);
+                if (sawSlice && first)
+                {
+                    units.push_back(data.subspan(unit, start - unit));
+                    unit = start;
+                    sawSlice = false;
+                }
+                sawSlice = sawSlice || slice;
+            }
+            units.push_back(data.subspan(unit));
+            return units;
+        }
+
+        // 4-byte lengths to start codes; 'data' has passed IsLengthPrefixed.
+        std::vector<uint8_t> ToAnnexB(std::span<const uint8_t> data)
+        {
+            std::vector<uint8_t> result(data.begin(), data.end());
+            size_t position = 0;
+            while (position < result.size())
+            {
+                const uint32_t length = (uint32_t{result[position]} << 24) | (uint32_t{result[position + 1]} << 16) |
+                                        (uint32_t{result[position + 2]} << 8) | result[position + 3];
+                result[position] = result[position + 1] = result[position + 2] = 0;
+                result[position + 3] = 1;
+                position += 4 + size_t{length};
+            }
+            return result;
+        }
+
+        std::vector<uint8_t> AsAnnexB(std::span<const uint8_t> data)
+        {
+            return IsLengthPrefixed(data) ? ToAnnexB(data) : std::vector<uint8_t>(data.begin(), data.end());
+        }
+
+        AVPacket* NewPacket(std::span<const uint8_t> data, int64_t timestamp)
+        {
+            AVPacket* packet = av_packet_alloc();
+            // av_new_packet adds the zeroed padding the decoder's bit readers need.
+            if (packet == nullptr || av_new_packet(packet, static_cast<int>(data.size())) < 0)
+            {
+                av_packet_free(&packet);
+                throw std::bad_alloc();
+            }
+            std::memcpy(packet->data, data.data(), data.size());
+            packet->pts = timestamp;
+            return packet;
+        }
+
+        // The planes of a software picture, in place; false for formats that are not handed on. The G, B, R
+        // planes of streams coded as RGB (identity matrix) are handed on as Y, Cb, Cr, as coded.
+        bool Describe(const AVFrame& picture, DecodedFrame& frame)
+        {
+            const AVPixFmtDescriptor* format = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(picture.format));
+            if (format == nullptr || picture.width <= 0 || picture.height <= 0 ||
+                (format->flags &
+                 (AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_ALPHA | AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_PAL)) != 0)
+            {
+                return false;
+            }
+            frame.width = static_cast<uint32_t>(picture.width);
+            frame.height = static_cast<uint32_t>(picture.height);
+            frame.bitDepth = format->comp[0].depth;
+            frame.shift = format->comp[0].shift;
+            const bool grey = format->nb_components < 3;
+            frame.chroma = grey                     ? 0
+                           : format->log2_chroma_h ? 1
+                           : format->log2_chroma_w ? 2
+                                                   : 3;
+            frame.interleavedChroma = !grey && format->comp[1].plane == format->comp[2].plane;
+            const int planes = grey ? 1 : frame.interleavedChroma ? 2 : 3;
+            for (int i = 0; i < planes; ++i)
+            {
+                if (picture.data[i] == nullptr || picture.linesize[i] <= 0)
+                {
+                    return false;
+                }
+                frame.planes[i] = picture.data[i];
+                frame.strides[i] = static_cast<size_t>(picture.linesize[i]);
+            }
+            if (!grey)
+            {
+                frame.chromaWidth = static_cast<uint32_t>(AV_CEIL_RSHIFT(picture.width, format->log2_chroma_w));
+                frame.chromaHeight = static_cast<uint32_t>(AV_CEIL_RSHIFT(picture.height, format->log2_chroma_h));
+            }
+            frame.timestamp = picture.pts;
+            frame.primaries = static_cast<uint16_t>(picture.color_primaries);
+            frame.transfer = static_cast<uint16_t>(picture.color_trc);
+            frame.matrix = static_cast<uint16_t>(picture.colorspace);
+            frame.fullRange = picture.color_range == AVCOL_RANGE_JPEG;
+            return true;
         }
     }
 
-    StreamDecoder::StreamDecoder(int threads, std::vector<uint8_t> parameterSets)
-        : threads_(threads), parameterSets_(std::move(parameterSets))
+    void StreamDecoder::PacketDeleter::operator()(AVPacket* packet) const noexcept
+    {
+        av_packet_free(&packet);
+    }
+
+    StreamDecoder::StreamDecoder(int threads, std::vector<uint8_t> parameterSets, bool hardware)
+        : threads_(threads), hardware_(hardware), parameterSets_(AsAnnexB(parameterSets))
     {
         Create();
     }
@@ -87,95 +227,98 @@ namespace parity::hevc
 
     void StreamDecoder::Create()
     {
-        context_ = de265_new_decoder();
-        if (context_ == nullptr)
+        static std::once_flag quiet;
+        std::call_once(quiet, [] { av_log_set_level(AV_LOG_QUIET); });
+
+        const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_HEVC);
+        if (codec == nullptr)
         {
+            throw std::runtime_error("FFmpeg has no HEVC decoder");
+        }
+        context_ = avcodec_alloc_context3(codec);
+        received_ = av_frame_alloc();
+        if (context_ == nullptr || received_ == nullptr)
+        {
+            Destroy();
             throw std::bad_alloc();
         }
-        de265_security_limits limits = *de265_get_security_limits(context_);
-        limits.max_image_size_pixels = kMaxPixels;
-        limits.max_NAL_size_bytes = kMaxNalBytes;
-        de265_set_security_limits(context_, &limits);
-        if (threads_ > 0)
+        context_->max_pixels = kMaxPixels;
+        // Crop exactly, also on the left, at the cost of alignment.
+        context_->flags |= AV_CODEC_FLAG_UNALIGNED;
+        context_->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+        bool onGpu = false;
+        if (hardware_)
         {
-            (void)de265_start_worker_threads(context_, threads_);
+            // Without a usable GPU (none, or not allowed in a sandboxed process), decoding is in software.
+            AVBufferRef* device = nullptr;
+            if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0) >= 0)
+            {
+                const auto info = ParseSequenceInfo(parameterSets_);
+                if (!info || GpuDecodes(*device, *info))
+                {
+                    context_->hw_device_ctx = device;
+                    context_->get_format = ChooseFormat;
+                    onGpu = true;
+                }
+                else
+                {
+                    av_buffer_unref(&device);
+                }
+            }
         }
-        if (!parameterSets_.empty())
+        // Frame threads do not speed up the GPU, but each needs surfaces of its own.
+        context_->thread_count = onGpu ? 1 : std::max(threads_, 1);
+        if (avcodec_open2(context_, codec, nullptr) < 0)
         {
-            (void)Push(parameterSets_, 0);
+            Destroy();
+            throw std::runtime_error("cannot open FFmpeg's HEVC decoder");
+        }
+        if (!parameterSets_.empty() && parameterSets_.size() <= kMaxInputBytes)
+        {
+            const Packet packet(NewPacket(parameterSets_, 0));
+            (void)avcodec_send_packet(context_, packet.get());
         }
     }
 
     void StreamDecoder::Destroy() noexcept
     {
-        if (context_ != nullptr)
-        {
-            (void)de265_free_decoder(context_);
-            context_ = nullptr;
-        }
+        avcodec_free_context(&context_);
+        av_frame_free(&received_);
     }
 
     bool StreamDecoder::Push(std::span<const uint8_t> data, int64_t timestamp)
     {
-        if (data.empty() || data.size() > static_cast<size_t>(INT_MAX))
+        if (data.empty() || data.size() > kMaxInputBytes)
         {
             return false;
         }
-        if (context_ == nullptr)
+        const std::vector<uint8_t> stream = AsAnnexB(data);
+        const auto units = AccessUnits(stream);
+        for (const auto unit : units)
         {
-            Create(); // after a drain
-        }
-        // Lengths are checked first: length-prefixed data can start like a start code.
-        if (!IsLengthPrefixed(data))
-        {
-            if (!de265_isOK(de265_push_data(context_, data.data(), static_cast<int>(data.size()), timestamp, nullptr)))
-            {
-                return false;
-            }
-            // The data ends with a complete NAL unit, so it can be decoded without waiting for the next
-            // start code. (de265_push_end_of_frame would also end the picture, but then libde265 outputs
-            // it at once, skipping the reordering that B-frames need.)
-            de265_push_end_of_NAL(context_);
-        }
-        else
-        {
-            // NAL units with 4-byte lengths, as in MP4 and HEIF; validated by IsLengthPrefixed.
-            size_t position = 0;
-            while (position < data.size())
-            {
-                const uint32_t length = (uint32_t{data[position]} << 24) | (uint32_t{data[position + 1]} << 16) |
-                                        (uint32_t{data[position + 2]} << 8) | data[position + 3];
-                position += 4;
-                if (!de265_isOK(de265_push_NAL(context_, data.data() + position, static_cast<int>(length), timestamp,
-                                               nullptr)))
-                {
-                    return false;
-                }
-                position += length;
-            }
+            packets_.emplace_back(NewPacket(unit, timestamp));
         }
         Continue();
-        return true;
+        return !units.empty();
     }
 
     void StreamDecoder::Drain()
     {
-        if (context_ == nullptr)
-        {
-            return;
-        }
-        // libde265 stays in end-of-stream mode after a flush (it would then skip reordering), so the
-        // context is replaced once everything has come out; see Continue.
-        (void)de265_flush_data(context_);
+        packets_.emplace_back(nullptr);
         draining_ = true;
         Continue();
     }
 
-    void StreamDecoder::Reset()
+    void StreamDecoder::Reset() noexcept
     {
+        packets_.clear();
         frames_.clear();
         draining_ = false;
-        Destroy(); // recreated by the next Push
+        errors_ = 0;
+        if (context_ != nullptr)
+        {
+            avcodec_flush_buffers(context_); // keeps the parameter sets and the GPU device
+        }
     }
 
     std::optional<DecodedFrame> StreamDecoder::NextFrame()
@@ -196,61 +339,92 @@ namespace parity::hevc
 
     void StreamDecoder::Continue()
     {
-        if (context_ == nullptr)
+        // context_ is null only if re-creating it failed (see CountError).
+        for (int step = 0; context_ != nullptr && step < kMaxDecodeSteps && frames_.size() < kMaxQueuedFrames; ++step)
         {
-            return;
-        }
-        bool finished = false;
-        int more = 1;
-        for (int step = 0; step < kMaxDecodeSteps; ++step)
-        {
-            if (frames_.size() >= kMaxQueuedFrames)
+            const int received = avcodec_receive_frame(context_, received_);
+            if (received == 0)
             {
-                return; // resumed by NextFrame
+                Collect(received_);
+                av_frame_unref(received_);
             }
-            const de265_error error = de265_decode(context_, &more);
-            CollectPictures();
-            if (more == 0 || error == DE265_ERROR_WAITING_FOR_INPUT_DATA)
+            else if (received == AVERROR_EOF)
             {
-                finished = more == 0 || draining_;
-                break;
+                // Everything is out; the decoder takes input again, as a new stream.
+                avcodec_flush_buffers(context_);
+                draining_ = false;
             }
-            if (error != DE265_OK && error != DE265_ERROR_IMAGE_BUFFER_FULL && !de265_isOK(error))
+            else if (received != AVERROR(EAGAIN))
             {
-                finished = true; // the rest cannot be decoded; what was decoded is kept
-                break;
+                CountError(); // a damaged picture is skipped
             }
-        }
-        CollectPictures();
-        if (draining_ && finished && frames_.size() < kMaxQueuedFrames)
-        {
-            // Everything is out. The next Push starts a fresh context; most drains end the stream.
-            draining_ = false;
-            Destroy();
+            else
+            {
+                if (packets_.empty())
+                {
+                    return;
+                }
+                const int sent = avcodec_send_packet(context_, packets_.front().get());
+                if (sent == AVERROR(EAGAIN))
+                {
+                    continue;
+                }
+                packets_.pop_front();
+                if (sent < 0 && sent != AVERROR_EOF)
+                {
+                    CountError();
+                }
+            }
         }
     }
 
-    void StreamDecoder::CollectPictures()
+    void StreamDecoder::Collect(AVFrame* received)
     {
-        while (frames_.size() < kMaxQueuedFrames)
+        std::shared_ptr<AVFrame> picture(av_frame_alloc(), [](AVFrame* frame) { av_frame_free(&frame); });
+        if (!picture)
         {
-            const de265_image* image = de265_get_next_picture(context_);
-            if (image == nullptr)
+            return; // the picture is dropped; decoding goes on
+        }
+        if (received->format == AV_PIX_FMT_D3D11)
+        {
+            if (av_hwframe_transfer_data(picture.get(), received, 0) < 0 ||
+                av_frame_copy_props(picture.get(), received) < 0)
             {
+                CountError();
                 return;
             }
-            try
-            {
-                frames_.push_back(CopyPicture(image));
-            }
-            catch (const UnusablePicture&)
-            {
-                // Dropped; decoding goes on.
-            }
-            catch (const std::bad_alloc&)
-            {
-                // Dropped; decoding goes on.
-            }
+            usedHardware_ = true;
+        }
+        else
+        {
+            av_frame_move_ref(picture.get(), received);
+            usedHardware_ = false;
+        }
+        DecodedFrame frame;
+        if (av_frame_apply_cropping(picture.get(), AV_FRAME_CROP_UNALIGNED) < 0 || !Describe(*picture, frame))
+        {
+            return;
+        }
+        frame.buffer = std::move(picture);
+        frames_.push_back(std::move(frame));
+        errors_ = 0;
+    }
+
+    void StreamDecoder::CountError()
+    {
+        if (++errors_ <= kMaxHardwareErrors || !hardware_ || context_->pix_fmt != AV_PIX_FMT_D3D11)
+        {
+            return;
+        }
+        // Software from here on; pictures show again from the next keyframe.
+        hardware_ = false;
+        errors_ = 0;
+        Destroy();
+        Create();
+        // A drain the old decoder had taken must reach the new one, or it would never end.
+        if (draining_ && std::none_of(packets_.begin(), packets_.end(), [](const Packet& p) { return !p; }))
+        {
+            packets_.emplace_back(nullptr);
         }
     }
 }

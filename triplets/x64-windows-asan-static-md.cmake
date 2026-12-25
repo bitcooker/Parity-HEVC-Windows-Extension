@@ -10,3 +10,10 @@ set(VCPKG_C_FLAGS "${PARITY_SANITIZE_FLAGS}")
 set(VCPKG_CXX_FLAGS "${PARITY_SANITIZE_FLAGS}")
 # Programs linked during configuration need the runtime that coverage instrumentation calls into.
 set(VCPKG_LINKER_FLAGS "sancov.lib")
+
+# FFmpeg's own build does not take these flags; its code is exercised without instrumentation.
+if(PORT STREQUAL "ffmpeg")
+    unset(VCPKG_C_FLAGS)
+    unset(VCPKG_CXX_FLAGS)
+    unset(VCPKG_LINKER_FLAGS)
+endif()

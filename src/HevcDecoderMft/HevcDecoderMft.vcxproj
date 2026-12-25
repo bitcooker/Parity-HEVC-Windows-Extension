@@ -35,8 +35,8 @@
     </ClCompile>
     <Link>
       <ModuleDefinitionFile>ParityHevc.def</ModuleDefinitionFile>
-      <!-- runtimeobject: RoOriginateError, used by WRL's class factory. -->
-      <AdditionalDependencies>runtimeobject.lib;mfplat.lib;mfuuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- runtimeobject: RoOriginateError, used by WRL's class factory; bcrypt and strmiids: FFmpeg. -->
+      <AdditionalDependencies>runtimeobject.lib;mfplat.lib;mfuuid.lib;bcrypt.lib;strmiids.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>

@@ -36,15 +36,22 @@ namespace parity::mft
             return subtype == MFVideoFormat_NV12 || subtype == MFVideoFormat_P010;
         }
 
-        // Worker threads help large video pictures (tiles and wavefronts); for small ones, such as the
-        // 512 x 512 tiles Microsoft's HEIF decoder sends one per decoder, starting them costs more.
-        int DecoderThreads(uint32_t width, uint32_t height)
+        // Small pictures, such as the 512 x 512 tiles Microsoft's HEIF decoder sends one per decoder, are
+        // decoded on the calling thread; video is large enough for threads and the GPU. An unknown size
+        // counts as large.
+        bool IsSmall(uint32_t width, uint32_t height)
         {
-            if (uint64_t{width} * height <= 1024u * 1024u)
-            {
-                return 0;
-            }
-            return static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 4u));
+            return width != 0 && height != 0 && uint64_t{width} * height <= 1024u * 1024u;
+        }
+
+        // HKLM\SOFTWARE\Parity\HEVC Extension, value HardwareDecoding (DWORD): 0 turns GPU decoding off.
+        bool HardwareDecodingEnabled() noexcept
+        {
+            DWORD value = 1;
+            DWORD size = sizeof(value);
+            return RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Parity\\HEVC Extension", L"HardwareDecoding",
+                                RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS ||
+                   value != 0;
         }
 
         // Turns any exception into an HRESULT at the COM boundary.
@@ -68,16 +75,82 @@ namespace parity::mft
             }
         }
 
-        // Reads sample 'x' of 'row' with the frame's sample size.
-        inline uint32_t Sample(const uint8_t* row, uint32_t x, bool wide)
+        // Copies samples into 8- or 16-bit ones, shifting left by 'up' bits (right when negative). Simple
+        // loops the compiler vectorises: large video needs them.
+        template <typename In, typename Out>
+        void CopySamples(const In* source, Out* target, size_t count, int up)
         {
-            if (wide)
+            if constexpr (sizeof(In) == sizeof(Out))
             {
-                uint16_t value = 0;
-                std::memcpy(&value, row + size_t{x} * 2, 2);
-                return value;
+                if (up == 0)
+                {
+                    std::memcpy(target, source, count * sizeof(In));
+                    return;
+                }
             }
-            return row[x];
+            if (up >= 0)
+            {
+                for (size_t i = 0; i < count; ++i)
+                {
+                    target[i] = static_cast<Out>(source[i] << up);
+                }
+            }
+            else
+            {
+                for (size_t i = 0; i < count; ++i)
+                {
+                    target[i] = static_cast<Out>(source[i] >> -up);
+                }
+            }
+        }
+
+        template <typename In, typename Out>
+        void ConvertPicture(const hevc::DecodedFrame& frame, int up, uint32_t width, uint32_t height, uint8_t* luma,
+                            ptrdiff_t pitch, uint8_t* chroma)
+        {
+            auto scale = [up](uint32_t value) { return static_cast<Out>(up >= 0 ? value << up : value >> -up); };
+            const uint32_t copied = std::min(width, frame.width);
+            for (uint32_t y = 0; y < height; ++y)
+            {
+                const auto* source = reinterpret_cast<const In*>(frame.planes[0] +
+                                                                 frame.strides[0] * std::min(y, frame.height - 1));
+                auto* target = reinterpret_cast<Out*>(luma + pitch * y);
+                CopySamples(source, target, copied, up);
+                std::fill(target + copied, target + width, target[copied - 1]);
+            }
+            for (uint32_t y = 0; y < height / 2; ++y)
+            {
+                auto* target = reinterpret_cast<Out*>(chroma + pitch * y);
+                if (frame.chroma == 0)
+                {
+                    std::fill(target, target + width, static_cast<Out>(1u << (sizeof(Out) * 8 - 1)));
+                    continue;
+                }
+                // The chroma sample that covers output position (x, y) of the 4:2:0 grid.
+                const uint32_t sourceY = std::min(frame.chroma == 1 ? y : 2 * y, frame.chromaHeight - 1);
+                const auto* cb = reinterpret_cast<const In*>(frame.planes[1] + frame.strides[1] * sourceY);
+                const uint32_t pairs = std::min(width / 2, frame.chromaWidth);
+                if (frame.interleavedChroma)
+                {
+                    CopySamples(cb, target, size_t{pairs} * 2, up);
+                }
+                else
+                {
+                    const auto* cr = reinterpret_cast<const In*>(frame.planes[2] + frame.strides[2] * sourceY);
+                    const uint32_t step = frame.chroma == 3 ? 2 : 1;
+                    for (uint32_t x = 0; x < pairs; ++x)
+                    {
+                        const uint32_t sourceX = std::min(step * x, frame.chromaWidth - 1);
+                        target[2 * x] = scale(cb[sourceX]);
+                        target[2 * x + 1] = scale(cr[sourceX]);
+                    }
+                }
+                for (uint32_t x = pairs; x < width / 2; ++x)
+                {
+                    target[2 * x] = target[2 * pairs - 2];
+                    target[2 * x + 1] = target[2 * pairs - 1];
+                }
+            }
         }
 
         // Writes NV12 (8 bits) or P010 (16-bit containers, MSB-aligned) from a decoded frame of any chroma
@@ -85,58 +158,16 @@ namespace parity::mft
         void Convert(const hevc::DecodedFrame& frame, bool p010, uint32_t width, uint32_t height, uint8_t* luma,
                      LONG pitch, uint8_t* chroma)
         {
-            const bool wide = frame.bitDepth > 8;
-            const int depth = frame.bitDepth;
-            auto scale = [&](uint32_t value) -> uint32_t {
-                if (p010)
-                {
-                    return depth >= 16 ? value : value << (16 - depth);
-                }
-                return depth > 8 ? value >> (depth - 8) : value << (8 - depth);
-            };
-            auto put = [&](uint8_t* row, uint32_t x, uint32_t value) {
-                if (p010)
-                {
-                    const auto sample = static_cast<uint16_t>(value);
-                    std::memcpy(row + size_t{x} * 2, &sample, 2);
-                }
-                else
-                {
-                    row[x] = static_cast<uint8_t>(value);
-                }
-            };
-            for (uint32_t y = 0; y < height; ++y)
+            const int up = (p010 ? 16 : 8) - frame.bitDepth - frame.shift;
+            if (frame.bitDepth > 8)
             {
-                const uint8_t* source = frame.planes[0].data() + frame.strides[0] * std::min(y, frame.height - 1);
-                uint8_t* target = luma + static_cast<ptrdiff_t>(pitch) * y;
-                for (uint32_t x = 0; x < width; ++x)
-                {
-                    put(target, x, scale(Sample(source, std::min(x, frame.width - 1), wide)));
-                }
+                p010 ? ConvertPicture<uint16_t, uint16_t>(frame, up, width, height, luma, pitch, chroma)
+                     : ConvertPicture<uint16_t, uint8_t>(frame, up, width, height, luma, pitch, chroma);
             }
-            const uint32_t neutral = scale(1u << (depth - 1));
-            for (uint32_t y = 0; y < height / 2; ++y)
+            else
             {
-                uint8_t* target = chroma + static_cast<ptrdiff_t>(pitch) * y;
-                if (frame.chroma == 0)
-                {
-                    for (uint32_t x = 0; x < width / 2; ++x)
-                    {
-                        put(target, 2 * x, neutral);
-                        put(target, 2 * x + 1, neutral);
-                    }
-                    continue;
-                }
-                // The chroma sample that covers output position (x, y) of the 4:2:0 grid.
-                const uint32_t sourceY = std::min(frame.chroma == 1 ? y : 2 * y, frame.chromaHeight - 1);
-                const uint8_t* cb = frame.planes[1].data() + frame.strides[1] * sourceY;
-                const uint8_t* cr = frame.planes[2].data() + frame.strides[2] * sourceY;
-                for (uint32_t x = 0; x < width / 2; ++x)
-                {
-                    const uint32_t sourceX = std::min(frame.chroma == 3 ? 2 * x : x, frame.chromaWidth - 1);
-                    put(target, 2 * x, scale(Sample(cb, sourceX, wide)));
-                    put(target, 2 * x + 1, scale(Sample(cr, sourceX, wide)));
-                }
+                p010 ? ConvertPicture<uint8_t, uint16_t>(frame, up, width, height, luma, pitch, chroma)
+                     : ConvertPicture<uint8_t, uint8_t>(frame, up, width, height, luma, pitch, chroma);
             }
         }
     }
@@ -419,7 +450,8 @@ namespace parity::mft
             pending_.reset();
             if (decoder_)
             {
-                StartDecoder();
+                decoder_->Reset(); // for seeking; keeps the GPU device
+                discontinuity_ = true;
             }
             return S_OK;
         case MFT_MESSAGE_COMMAND_DRAIN:
@@ -592,7 +624,10 @@ namespace parity::mft
 
     void HevcDecoder::StartDecoder()
     {
-        decoder_ = std::make_unique<hevc::StreamDecoder>(DecoderThreads(width_, height_), sequenceHeader_);
+        const bool tile = IsSmall(width_, height_);
+        const int threads = tile ? 0 : static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+        decoder_ = std::make_unique<hevc::StreamDecoder>(threads, sequenceHeader_,
+                                                         !tile && HardwareDecodingEnabled());
         discontinuity_ = true;
     }
 

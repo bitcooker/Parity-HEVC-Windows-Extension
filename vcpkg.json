@@ -5,6 +5,13 @@
   "description": "HEIC/HEIF decoding for Windows through WIC, for personal use.",
   "builtin-baseline": "34273689ed94ec73e3b1547ee4ba77e0ec039dec",
   "dependencies": [
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "avcodec"
+      ]
+    },
     "gtest",
     {
       "name": "libheif",

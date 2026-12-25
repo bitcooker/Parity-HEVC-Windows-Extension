@@ -51,7 +51,7 @@ building and registering another copy of the DLL.
 |---|---|---|
 | Visual Studio 2022 or Build Tools 2022 | 17.10 or later, workload *Desktop development with C++* | MSVC (v143), MSBuild, debugger, AddressSanitizer, libFuzzer |
 | Windows SDK | 10.0.22621.0 or later | WIC, Shell, Media Foundation and Direct3D 11 headers; `signtool` |
-| vcpkg | bundled with Visual Studio, manifest mode | libheif, libde265, WIL, GoogleTest |
+| vcpkg | bundled with Visual Studio, manifest mode | FFmpeg, libheif, libde265, x265, WIL, GoogleTest |
 | Git | any recent | |
 | PowerShell | 7 | build, install, test and diagnostic scripts |
 | Optional | Windows Performance Recorder/Analyzer, Process Monitor | tracing and troubleshooting |
@@ -63,7 +63,8 @@ Why these: see [ADR 0001](adr/0001-toolchain.md).
 | Library | Use | Licence |
 |---|---|---|
 | [libheif](https://github.com/strukturag/libheif) | HEIF container, grids, transformations, colour conversion | LGPL-3.0 |
-| [libde265](https://github.com/strukturag/libde265) | Software HEVC decoding | LGPL-3.0 |
+| [libde265](https://github.com/strukturag/libde265) | Software HEVC decoding of photos | LGPL-3.0 |
+| [FFmpeg](https://ffmpeg.org) (libavcodec) | HEVC video decoding, software and Direct3D 11 | LGPL-2.1+ |
 | [WIL](https://github.com/microsoft/wil) | Windows Implementation Libraries: RAII handles, `HRESULT` error handling, TraceLogging | MIT |
 | WRL | COM classes and class factories; part of the Windows SDK | Windows SDK licence |
 | [GoogleTest](https://github.com/google/googletest) | Unit tests (tests only) | BSD-3-Clause |

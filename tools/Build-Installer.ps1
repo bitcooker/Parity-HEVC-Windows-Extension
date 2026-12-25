@@ -52,12 +52,14 @@ $notices = [System.Text.StringBuilder]::new()
 [void]$notices.AppendLine('')
 [void]$notices.AppendLine('Parity HEVC Extension is licensed under the GNU General Public License, version 3 or later')
 [void]$notices.AppendLine('(License.txt). Its binaries contain the components below, statically linked; their licences follow.')
-foreach ($port in 'x265', 'libheif', 'libde265', 'wil') {
+foreach ($port in 'x265', 'ffmpeg', 'libheif', 'libde265', 'wil') {
     $spdx = Get-Content (Join-Path $share "$port\vcpkg.spdx.json") -Raw | ConvertFrom-Json
     $package = $spdx.packages | Where-Object name -EQ $port | Select-Object -First 1
+    # vcpkg names no licence for FFmpeg: as built here (without --enable-gpl) it is the LGPL.
+    $licence = if ($port -eq 'ffmpeg') { 'LGPL-2.1-or-later' } else { $package.licenseConcluded }
     [void]$notices.AppendLine('')
     [void]$notices.AppendLine(('=' * 100))
-    [void]$notices.AppendLine("$port $($package.versionInfo -replace '#\d+$') - $($package.licenseConcluded) - $($package.homepage)")
+    [void]$notices.AppendLine("$port $($package.versionInfo -replace '#\d+$') - $licence - $($package.homepage)")
     [void]$notices.AppendLine(('=' * 100))
     [void]$notices.AppendLine('')
     [void]$notices.AppendLine((Get-Content (Join-Path $share "$port\copyright") -Raw).TrimEnd())

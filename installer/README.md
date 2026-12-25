@@ -18,7 +18,7 @@
 Both are per machine and need an administrator. Silent install and removal:
 `ParityHevcExtensionSetup.exe /quiet` and `/uninstall /quiet`, or
 `msiexec /i ParityHevcExtension.msi /qn`. Both install `License.txt` (GPL-3.0-or-later) and
-`ThirdPartyNotices.txt` (the licences of x265, libheif, libde265 and WIL) into the program
+`ThirdPartyNotices.txt` (the licences of x265, FFmpeg, libheif, libde265 and WIL) into the program
 folder; the setup shows the licence, to be accepted, before installing.
 
 ## What the MSI does
@@ -62,7 +62,8 @@ settings (vcpkg) away from the WiX projects.
   the setup and uploads it as the artifact `ParityHevcExtension-setup` (kept 30 days). Run
   it by hand for a test build (Actions > Installer > Run workflow, or
   `gh workflow run installer.yml`). vcpkg's binary cache is kept between runs, so only the
-  first run builds the dependencies (about 23 minutes; later runs about 3).
+  first run builds the dependencies (about 40 minutes, FFmpeg being the longest; later runs
+  about 3).
 - **`.github/workflows/release.yml`** publishes a release when a version tag is pushed (see
   below). It creates the GitHub Release with `ParityHevcExtension-<version>-Setup.exe`,
   `ParityHevcExtension-<version>.msi` and `SHA256SUMS.txt`, each labelled, with notes (from

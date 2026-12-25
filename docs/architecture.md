@@ -180,11 +180,20 @@ fixed-function HEVC decoder (`D3D11_DECODER_PROFILE_HEVC_VLD_MAIN`/`MAIN10`).
 ## Video decoder (ParityHevc.dll)
 
 A synchronous Media Foundation transform (`src/HevcDecoderMft`) that decodes HEVC video
-with libde265 (`hevc::StreamDecoder` in Common), with references and B-frame reordering.
+with FFmpeg's decoder (`hevc::StreamDecoder` in Common), with references and B-frame
+reordering.
 
+- **Backends:** pictures over one megapixel are decoded on the GPU (Direct3D 11 Video,
+  through FFmpeg's hardware acceleration) when the GPU decodes their profile and size
+  (4:2:0 Main and Main 10), then copied to system memory; else, and for small pictures
+  such as HEIF tiles, on the CPU, with up to 8 frame threads for large ones. The GPU
+  path takes one thread, since each frame thread would need surfaces of its own.
+  `HardwareDecoding=0` (above) turns the GPU off.
+- **Seeking:** a flush keeps the decoder and its GPU device; decoding restarts from the
+  keyframe the source seeks to.
 - **Input:** `MFVideoFormat_HEVC`, `HEVC_ES` and `HVCF`, as Annex B byte stream or NAL
   units with 4-byte lengths; parameter sets from `MF_MT_MPEG_SEQUENCE_HEADER` and in-band.
-  Each sample is one access unit and is decoded at once.
+  Each sample is one or more whole access units.
 - **Output:** NV12 for 8-bit and P010 for 10-bit streams (either can be chosen; the other
   depth is converted), in system memory, caller-allocated or allocated by the decoder.
   Odd sizes are padded to even and the display aperture is set; 4:0:0, 4:2:2 and 4:4:4
