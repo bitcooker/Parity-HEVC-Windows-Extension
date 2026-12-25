@@ -8,8 +8,8 @@
     Calls DllUnregisterServer through regsvr32, which removes the extension's own registry entries and
     restores the shell entries it replaced (saved under HKLM\SOFTWARE\Parity\HEVC Extension). If the
     DLL is missing, the same is done directly. ParityHevc.dll's unregistration removes the Media
-    Foundation decoder and encoder and restores the user's preferred HEVC decoders and encoders. Files still loaded by a running
-    process are deleted at the next restart.
+    Foundation decoder and encoder and restores the user's preferred HEVC decoders and encoders and Explorer's
+    rotate commands. Files still loaded by a running process are deleted at the next restart.
 
 .EXAMPLE
     tools/Uninstall.ps1
@@ -78,6 +78,11 @@ else {
             }
             Remove-ItemProperty $class.Saved -Name $subtype -ErrorAction SilentlyContinue
         }
+    }
+    $rotateClass = 'HKCU:\Software\Classes\CLSID\{FFE2A43C-56B9-4bf5-9A79-CC6D4285608A}'
+    $rotateServer = Get-ItemProperty "$rotateClass\InprocServer32" -ErrorAction SilentlyContinue
+    if ($rotateServer.'(default)' -like '*\ParityHeif.dll') {
+        Remove-Item $rotateClass -Recurse -Force
     }
 }
 

@@ -89,6 +89,7 @@ namespace parity::mft
         void Encode(IMFSample* sample);
         void Collect(void* nals, uint32_t count, int64_t pts, bool keyFrame);
         [[nodiscard]] uint32_t RateControlMode() const noexcept;
+        [[nodiscard]] bool IsWindowsHeifInput() const noexcept;
 
         std::mutex mutex_;
         Microsoft::WRL::ComPtr<IMFAttributes> attributes_;

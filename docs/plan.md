@@ -139,6 +139,11 @@ Can follow phase 4 directly; it does not depend on phases 5 to 8.
   photos, four right turns give pixel-identical decodes for all 23 files; one turn
   matches the original rotated, within 1 level for 4:2:0 photos (chroma upsampling
   rounding in the decoder). Installed, Explorer lists both commands for HEIC files, and running "Rotate right (lossless)" through the shell turned a 4032x3024 photo to 3024x4032 in place.
+- **Later:** users kept rotating with Explorer's own buttons, which re-encode, so those
+  replaced the "(lossless)" commands: a per-user registration of Photo Viewer's rotate
+  handler puts `ParityHeif.dll` in front of it (see [architecture.md](architecture.md)).
+  Checked in Explorer: the toolbar and the menu command turn HEIC files losslessly and
+  keep EXIF, JPEG files still rotate through Photo Viewer, and mixed selections do both.
 
 ## Phase 10: Writing HEIC
 

@@ -14,7 +14,7 @@ metadata through COM interfaces. Shell features build on WIC.
 | Explorer details, search, sorting | Windows' photo property handler `{a38b883c-1682-497e-97b0-0a3a9e801682}`; it reads EXIF/XMP through WIC metadata | Registration only |
 | Photos app | Reads HEIC through Microsoft's HEIF decoder and our video decoder: `ParityHeif.dll` refuses its decoder class in `Photos.exe`, so that edits keep EXIF ([limitations.md](limitations.md)) | Phase 8, 10 |
 | Video apps, Paint (through Microsoft's HEIF decoder) | A Media Foundation HEVC decoder (`IMFTransform`), `ParityHevc.dll` | Phase 8 |
-| Lossless rotation from Explorer | Context-menu commands for `.heic`, `.heif` and `.hif` running `ParityRotate.exe` | Phase 9 |
+| Lossless rotation from Explorer | Explorer's rotate commands running `ParityRotate.exe` for `.heic`, `.heif` and `.hif` | Phase 9 |
 
 This mirrors how the CopyTrans HEIC extension integrates (inspected on the reference
 machine), but reuses Windows' built-in property handler as well, so less of our code runs
@@ -211,7 +211,9 @@ for how that encoder drives it).
   Pictures up to 1 megapixel, such as the HEIF encoder's tiles, use the "ultrafast"
   preset on the calling thread; larger ones "fast" or "medium" with x265's thread pool.
 - **Colour:** full range and matrix in the VUI; full-range input is signalled BT.709,
-  which is what Windows' HEIF encoder really converts with.
+  which is what Windows' HEIF encoder really converts with. Its conversion leaves luma
+  from 128 up 1 low (coefficients adding up to 255/256), which the encoder corrects for
+  input with that encoder's settings (GOP of 1, quality rate control).
 - **Registration:** `MFTRegister` for the video encoder category, and the registering
   user's preferred encoder for output `HEVC` and `HVCF` (`PreferredByOutputType`, HKCU),
   which makes Windows' HEIF encoder use it. Replaced values are restored on
@@ -239,9 +241,14 @@ displayed size, writes it to a hidden temporary file in the same folder (flushed
 and swaps it in with `ReplaceFileW`, which keeps the original's attributes, security and
 creation time. Errors are shown in a message box and leave the original untouched.
 
-`ParityHeif.dll`'s registration adds the Explorer commands "Rotate right (lossless)" and
-"Rotate left (lossless)" under `SystemFileAssociations\<ext>\shell\ParityRotateRight` and
-`ParityRotateLeft`, running `ParityRotate.exe` from the DLL's folder.
+Explorer's "Rotate right" and "Rotate left" (toolbar and menus) are Windows Photo Viewer's
+handler (CLSID `{FFE2A43C-56B9-4bf5-9A79-CC6D4285608A}`, verbs `rotate90` and
+`rotate270`), which re-encodes the picture. A per-user registration of that class
+(`HKCU\Software\Classes\CLSID\…\InprocServer32`, written by `ParityHevc.dll`'s user
+registration) puts `ParityHeif.dll` in front of it (`src/WicCodec/ExplorerRotate`):
+HEIF files are rotated by `ParityRotate.exe` from the DLL's folder; other files, the
+command's state and every other call go to Photo Viewer's handler. Rotations of one
+session take turns (a named mutex), so repeated clicks do not collide.
 
 ## Registration
 
@@ -262,7 +269,7 @@ restored on uninstall, but only where the value is still the one the extension w
 The setup ([installer/README.md](../installer/README.md)) installs to `%ProgramFiles%\Parity HEVC Extension`
 and registers through the same code: `ParityHeif.dll`'s `DllRegisterServer`, and `ParityHevc.dll`'s
 `DllInstall` in two parts, `machine` (HKLM, as LocalSystem) and `user` (the preferred decoder and
-encoder in HKCU, for every user through Active Setup). `DllRegisterServer` of `ParityHevc.dll` does
+encoder and the lossless rotate commands in HKCU, for every user through Active Setup). `DllRegisterServer` of `ParityHevc.dll` does
 both for the registering user. `tools/Install.ps1` copies the build output and runs `regsvr32`, for
 development.
 

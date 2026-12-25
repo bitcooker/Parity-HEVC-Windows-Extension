@@ -42,9 +42,9 @@ get an HEVC decoder.
 
 **Editing and saving**
 
-- **Lossless rotation from Explorer:** "Rotate right (lossless)" and "Rotate left
-  (lossless)" in the context menu change only the rotation stored in the file; the
-  picture data and EXIF stay as they are.
+- **Lossless rotation from Explorer:** Explorer's own **Rotate right** and **Rotate left**
+  (toolbar and context menu) change only the rotation stored in HEIC files; the picture
+  data and EXIF stay as they are. Other pictures rotate as before.
 - **Save as HEIC** from Photos and Paint, and rotating in Photos and Photo Viewer, through
   Windows' own HEIF encoder with the extension's HEVC encoder (x265). These re-encode the
   picture at about the original's size and quality (above 43 dB PSNR, visually the same).
@@ -96,9 +96,9 @@ Other user accounts are set up at their next sign-in. Silent installation:
 |---|---|
 | See HEIC thumbnails, previews and details | Nothing: Explorer shows them. |
 | Open a HEIC photo | Double-click, or open it in Photos, Photo Viewer, Paint or any WIC-based program. |
-| Rotate without quality loss | Right-click the file > (Windows 11: *Show more options* >) **Rotate right (lossless)** or **Rotate left (lossless)**. |
+| Rotate without quality loss | In Explorer, select the photos > **Rotate left** or **Rotate right** (toolbar or right-click menu). |
 | Save a picture as HEIC | Photos or Paint > *Save as* > HEIC. |
-| Rotate in Photos or Photo Viewer | As usual; the photo is re-encoded (use the Explorer command to keep it bit-exact). |
+| Rotate in Photos or Photo Viewer | As usual; the photo is re-encoded (rotate in Explorer to keep it bit-exact). |
 | Play HEVC video | Media Player or another Media Foundation player. |
 
 ## Settings
@@ -177,14 +177,17 @@ flowchart LR
     paint["Paint, Photos"] --> msheif["Microsoft's HEIF decoder<br/>and encoder"]
     msheif --> mf["Media Foundation"] --> hevcdll["ParityHevc.dll<br/>HEVC decoder (libde265)<br/>HEVC encoder (x265)"]
     players["Video players"] --> mf
-    explorer["Explorer context menu"] --> rotate["ParityRotate.exe<br/>lossless rotation"]
+    explorer["Explorer Rotate right / left"] --> wrapper["ParityHeif.dll<br/>stands in for Photo Viewer's handler"]
+    wrapper --> rotate["ParityRotate.exe<br/>lossless rotation"]
 ```
 
 - `ParityHeif.dll` registers as a WIC decoder for `.heic`, `.heif` and `.hif`; Windows' own
   photo thumbnail and property handlers then work for HEIC through WIC.
 - `ParityHevc.dll` registers an HEVC decoder and encoder with Media Foundation and makes them
   each user's preferred ones, which Microsoft's HEIF extension needs before it uses them.
-- `ParityRotate.exe` rewrites only the HEIF rotation property, replacing the file safely.
+- Explorer's rotate commands are Windows Photo Viewer's handler; for each user, `ParityHeif.dll`
+  stands in for it and rotates HEIC files with `ParityRotate.exe`, which rewrites only the HEIF
+  rotation property and replaces the file safely.
 
 Details: [docs/architecture.md](docs/architecture.md).
 
@@ -194,7 +197,7 @@ Details: [docs/architecture.md](docs/architecture.md).
 src/Common/          shared code: HEIF reading, HEVC bitstream, colour, rotation, GPU decoding
 src/WicCodec/        ParityHeif.dll: WIC decoder, metadata, Explorer registration
 src/HevcDecoderMft/  ParityHevc.dll: HEVC decoder and encoder for Media Foundation
-src/RotateTool/      ParityRotate.exe: lossless rotation from Explorer's context menu
+src/RotateTool/      ParityRotate.exe: lossless rotation for Explorer's rotate commands
 src/SetupHelper/     ParitySetupHelper.exe: installs the HEIF Image Extension during setup
 installer/           WiX projects: the MSI and the setup bundle
 tests/UnitTests/     GoogleTest unit tests

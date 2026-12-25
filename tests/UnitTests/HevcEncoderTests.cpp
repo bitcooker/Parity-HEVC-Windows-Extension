@@ -263,6 +263,31 @@ namespace
         ExpectPicture(EncodeOne(MakeI420(64, 48).Get()), 64, 48);
     }
 
+    // The settings of Windows' HEIF encoder, whose RGB conversion makes luma from 128 up 1 low.
+    TEST_F(HevcEncoderMft, RaisesTheLumaOfWindowsHeifInput)
+    {
+        SetTypes(MFVideoFormat_I420, 64, 64);
+        SetSetting(CODECAPI_AVEncMPVGOPSize, 1);
+        SetSetting(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_Quality);
+        SetSetting(CODECAPI_AVEncVideoEncodeQP, 1);
+        ComPtr<IMFMediaBuffer> buffer;
+        ASSERT_HRESULT_SUCCEEDED(MFCreateMemoryBuffer(64 * 64 * 3 / 2, &buffer));
+        BYTE* data = nullptr;
+        buffer->Lock(&data, nullptr, nullptr);
+        std::memset(data, 200, 64 * 64);
+        std::memset(data + 64 * 64, 128, 64 * 64 / 2);
+        buffer->Unlock();
+        buffer->SetCurrentLength(64 * 64 * 3 / 2);
+        const auto coded = EncodeOne(buffer.Get());
+
+        parity::hevc::StreamDecoder decoder(0, {});
+        ASSERT_TRUE(decoder.Push(coded, 0));
+        decoder.Drain();
+        const auto frame = decoder.NextFrame();
+        ASSERT_TRUE(frame.has_value());
+        EXPECT_EQ(frame->planes[0][frame->strides[0] * 32 + 32], 201);
+    }
+
     // Smaller than the fast presets' 32 x 32 coding tree blocks.
     TEST_F(HevcEncoderMft, EncodesTinyPictures)
     {

@@ -617,6 +617,14 @@ namespace parity::mft
                           TraceLoggingString(preset, "Preset"));
     }
 
+    // Windows' HEIF encoder sends stills as full range labelled BT.601, with a GOP of 1 and quality-based
+    // rate control.
+    bool HevcEncoder::IsWindowsHeifInput() const noexcept
+    {
+        return fullRange_ && matrix_ == MFVideoTransferMatrix_BT601 && gop_ == 1 &&
+               RateControlMode() == eAVEncCommonRateControlMode_Quality;
+    }
+
     uint32_t HevcEncoder::RateControlMode() const noexcept
     {
         if (rateControl_ >= 0)
@@ -755,6 +763,22 @@ namespace parity::mft
             picture.planes[1] = yv12 ? second : first;
             picture.planes[2] = yv12 ? first : second;
             picture.stride[1] = picture.stride[2] = pitch / 2;
+        }
+        std::vector<uint8_t> luma;
+        if (IsWindowsHeifInput())
+        {
+            // Windows' HEIF encoder converts RGB with coefficients that add up to 255/256, so its luma from 128
+            // up is 1 low, which would darken a picture at every save.
+            luma.resize(size_t{width_} * height_);
+            for (uint32_t y = 0; y < height_; ++y)
+            {
+                const uint8_t* source = data + static_cast<size_t>(pitch) * y;
+                std::transform(source, source + width_, luma.data() + size_t{width_} * y, [](uint8_t code) {
+                    return static_cast<uint8_t>(code >= 128 && code < 255 ? code + 1 : code);
+                });
+            }
+            picture.planes[0] = luma.data();
+            picture.stride[0] = static_cast<int>(width_);
         }
         LONGLONG time = 0;
         LONGLONG duration = 0;

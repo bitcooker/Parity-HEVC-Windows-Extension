@@ -1,6 +1,6 @@
 HEIC/HEIF photos and HEVC video for Windows without Microsoft's paid HEVC Video Extensions:
 Explorer thumbnails and details, Photos, Photo Viewer and Paint open HEIC; Photos and Paint
-save HEIC; Explorer gets "Rotate right/left (lossless)"; video players get an HEVC decoder.
+save HEIC; Explorer's "Rotate right/left" rotate HEIC photos losslessly; video players get an HEVC decoder.
 
 > **Licence:** GNU GPL v3 or later (`License.txt` and `ThirdPartyNotices.txt` are installed
 > with it). **Personal use:** HEVC is covered by patents, which the GPL does not license;

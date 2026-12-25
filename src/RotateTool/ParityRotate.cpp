@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 bitcooker
 
-// ParityRotate.exe: rotates HEIF files losslessly, for Explorer's "Rotate right/left (lossless)" commands.
+// ParityRotate.exe: rotates HEIF files losslessly, for Explorer's rotate commands (WicCodec/ExplorerRotate.h).
 // Usage: ParityRotate.exe --right|--left|--half file...
 
 #include <windows.h>
@@ -197,12 +197,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 
     (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::wstring errors;
-    for (const std::wstring& file : files)
     {
-        const std::wstring error = RotateFile(file, turns);
-        if (!error.empty())
+        // Rapid clicks start several instances; they take turns.
+        const wil::unique_mutex_nothrow mutex(CreateMutexW(nullptr, FALSE, L"Local\\ParityHevcRotate"));
+        const auto lock = mutex ? mutex.acquire() : wil::mutex_release_scope_exit{};
+        for (const std::wstring& file : files)
         {
-            errors += PathFindFileNameW(file.c_str()) + std::wstring(L": ") + error + L"\n";
+            const std::wstring error = RotateFile(file, turns);
+            if (!error.empty())
+            {
+                errors += PathFindFileNameW(file.c_str()) + std::wstring(L": ") + error + L"\n";
+            }
         }
     }
     if (!errors.empty())

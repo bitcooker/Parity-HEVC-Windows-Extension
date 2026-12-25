@@ -26,15 +26,18 @@ folder; the setup shows the licence, to be accepted, before installing.
 - Copies `ParityHeif.dll`, `ParityHevc.dll` and `ParityRotate.exe` to
   `%ProgramFiles%\Parity HEVC Extension`.
 - Registers them through the DLLs' own code, as LocalSystem: `regsvr32 ParityHeif.dll`
-  (WIC decoder, Explorer thumbnail and property handlers, rotate commands) and
+  (WIC decoder, Explorer thumbnail and property handlers) and
   `regsvr32 /n /i:machine ParityHevc.dll` (Media Foundation decoder and encoder).
 - Makes ParityHevc's decoder and encoder the preferred HEVC transforms of the installing
   user (`regsvr32 /n /i:user`, run as that user), which Paint, Photos and saving HEIC need,
-  and of every other user at their next sign-in, through Active Setup
+  and makes that user's Explorer rotate commands lossless for HEIC files; the same for
+  every other user at their next sign-in, through Active Setup
   (`HKLM\SOFTWARE\Microsoft\Active Setup\Installed Components\{A91AC39C-5CCD-4260-9DD6-AC907ABF834A}`).
 - Uninstalling unregisters everything and restores what registration replaced, for the
-  machine and the user who uninstalls. Other users keep their preferred-transform values,
-  which then name classes that no longer exist; Media Foundation ignores them.
+  machine and the user who uninstalls (the rotate commands, for every signed-in user).
+  Other users keep their preferred-transform values, which then name classes that no
+  longer exist; Media Foundation ignores them. For users not signed in, see
+  [docs/limitations.md](../docs/limitations.md) about the rotate commands.
 
 Upgrades remove the old version completely first, so any build can replace any other of
 the same or an older version. Files in use (Explorer keeps `ParityHeif.dll` loaded) are

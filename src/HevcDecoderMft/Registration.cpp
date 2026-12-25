@@ -7,10 +7,13 @@
 #include <mfidl.h>
 
 #include <array>
+#include <string_view>
+#include <vector>
 
 #include <wil/resource.h>
 #include <wil/result.h>
 
+#include "Common/PhotoViewerRotate.h"
 #include "Guids.h"
 
 namespace parity::mft
@@ -44,7 +47,7 @@ namespace parity::mft
 
         std::wstring GetString(HKEY root, const std::wstring& path, const wchar_t* name)
         {
-            wchar_t value[256] = {};
+            wchar_t value[MAX_PATH] = {};
             DWORD size = sizeof(value);
             if (RegGetValueW(root, path.c_str(), name, RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS)
             {
@@ -56,6 +59,11 @@ namespace parity::mft
         void DeleteValue(HKEY root, const std::wstring& path, const wchar_t* name)
         {
             (void)RegDeleteKeyValueW(root, path.c_str(), name);
+        }
+
+        bool IsParityHeif(const std::wstring& server)
+        {
+            return _wcsicmp(server.c_str() + (server.find_last_of(L'\\') + 1), L"ParityHeif.dll") == 0;
         }
 
         // Deletes 'path' and its empty parents up to (not including) 'stop'.
@@ -142,6 +150,39 @@ namespace parity::mft
             DeleteIfEmpty(HKEY_CURRENT_USER, preferredKey, L"Software\\Classes");
             DeleteIfEmpty(HKEY_CURRENT_USER, savedKey, L"Software");
         }
+
+        // Explorer's rotate commands are Photo Viewer's handler; a user's registration of its class puts
+        // ParityHeif.dll in front of it (see WicCodec/ExplorerRotate.h).
+        void RegisterExplorerRotate(const std::wstring& moduleFolder)
+        {
+            const std::wstring dll = moduleFolder + L"ParityHeif.dll";
+            const std::wstring server = std::wstring(L"\\CLSID\\") + kPhotoViewerRotateClsid + L"\\InprocServer32";
+            if (GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES ||
+                GetString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Classes" + server, nullptr).empty())
+            {
+                return;
+            }
+            const std::wstring userServer = L"Software\\Classes" + server;
+            const std::wstring previous = GetString(HKEY_CURRENT_USER, userServer, nullptr);
+            if (!previous.empty() && !IsParityHeif(previous))
+            {
+                return; // another program's
+            }
+            SetString(HKEY_CURRENT_USER, userServer, nullptr, dll);
+            SetString(HKEY_CURRENT_USER, userServer, L"ThreadingModel", L"Apartment");
+        }
+
+        // 'classes' is the path of a CLSID key holding per-user registrations.
+        void UnregisterExplorerRotate(HKEY root, const std::wstring& classes)
+        {
+            const std::wstring key = classes + L"\\" + kPhotoViewerRotateClsid;
+            const std::wstring server = key + L"\\InprocServer32";
+            if (IsParityHeif(GetString(root, server, nullptr)))
+            {
+                THROW_IF_WIN32_ERROR(RegDeleteTreeW(root, server.c_str()));
+                DeleteIfEmpty(root, key, classes);
+            }
+        }
     }
 
     HRESULT RegisterDecoder(const std::wstring& modulePath) noexcept
@@ -213,11 +254,12 @@ namespace parity::mft
     }
     CATCH_RETURN();
 
-    HRESULT RegisterUser() noexcept
+    HRESULT RegisterUser(const std::wstring& modulePath) noexcept
     try
     {
         SetPreferred(kPreferredKey, kSavedKey, kDecoderClsid);
         SetPreferred(kPreferredEncoderKey, kSavedEncoderKey, kEncoderClsid);
+        RegisterExplorerRotate(modulePath.substr(0, modulePath.find_last_of(L'\\') + 1));
         return S_OK;
     }
     CATCH_RETURN();
@@ -227,6 +269,35 @@ namespace parity::mft
     {
         RestorePreferred(kPreferredKey, kSavedKey, kDecoderClsid);
         RestorePreferred(kPreferredEncoderKey, kSavedEncoderKey, kEncoderClsid);
+        UnregisterExplorerRotate(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID");
+        return S_OK;
+    }
+    CATCH_RETURN();
+
+    HRESULT UnregisterExplorerRotateForAllUsers() noexcept
+    try
+    {
+        // HKEY_USERS holds each signed-in user's HKCU\Software\Classes as <SID>_Classes.
+        constexpr std::wstring_view kSuffix = L"_Classes";
+        std::vector<std::wstring> users;
+        wchar_t name[256] = {};
+        for (DWORD index = 0;; ++index)
+        {
+            DWORD length = ARRAYSIZE(name);
+            if (RegEnumKeyExW(HKEY_USERS, index, name, &length, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+            {
+                break;
+            }
+            const std::wstring_view user(name, length);
+            if (user.size() > kSuffix.size() && user.substr(user.size() - kSuffix.size()) == kSuffix)
+            {
+                users.emplace_back(user);
+            }
+        }
+        for (const std::wstring& user : users)
+        {
+            UnregisterExplorerRotate(HKEY_USERS, user + L"\\CLSID");
+        }
         return S_OK;
     }
     CATCH_RETURN();

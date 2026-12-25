@@ -56,37 +56,40 @@ try
     const auto modulePath = wil::GetModuleFileNameW<std::wstring>(reinterpret_cast<HMODULE>(&__ImageBase));
     RETURN_IF_FAILED(parity::mft::RegisterDecoder(modulePath));
     RETURN_IF_FAILED(parity::mft::RegisterEncoder(modulePath));
-    return parity::mft::RegisterUser();
+    return parity::mft::RegisterUser(modulePath);
 }
 CATCH_RETURN();
 
 STDAPI DllUnregisterServer()
 {
     const HRESULT user = parity::mft::UnregisterUser();
+    const HRESULT others = parity::mft::UnregisterExplorerRotateForAllUsers();
     const HRESULT encoder = parity::mft::UnregisterEncoder();
     const HRESULT decoder = parity::mft::UnregisterDecoder();
-    return FAILED(decoder) ? decoder : FAILED(encoder) ? encoder : user;
+    return FAILED(decoder) ? decoder : FAILED(encoder) ? encoder : FAILED(user) ? user : others;
 }
 
 // One part at a time, for the installer: "regsvr32 /n /i:machine" registers the decoder and encoder
 // machine-wide (run elevated, also as LocalSystem), "regsvr32 /n /i:user" makes them the current user's
-// preferred HEVC decoder and encoder (run per user, by Active Setup at sign-in); /u undoes either.
+// preferred HEVC decoder and encoder and makes the user's rotate commands lossless (run per user, by Active
+// Setup at sign-in); /u undoes either.
 STDAPI DllInstall(BOOL install, PCWSTR commandLine)
 try
 {
     const std::wstring part = commandLine != nullptr ? commandLine : L"";
+    const auto modulePath = wil::GetModuleFileNameW<std::wstring>(reinterpret_cast<HMODULE>(&__ImageBase));
     if (_wcsicmp(part.c_str(), L"user") == 0)
     {
-        return install ? parity::mft::RegisterUser() : parity::mft::UnregisterUser();
+        return install ? parity::mft::RegisterUser(modulePath) : parity::mft::UnregisterUser();
     }
     RETURN_HR_IF(E_INVALIDARG, _wcsicmp(part.c_str(), L"machine") != 0);
     if (!install)
     {
+        const HRESULT rotate = parity::mft::UnregisterExplorerRotateForAllUsers();
         const HRESULT encoder = parity::mft::UnregisterEncoder();
         const HRESULT decoder = parity::mft::UnregisterDecoder();
-        return FAILED(decoder) ? decoder : encoder;
+        return FAILED(decoder) ? decoder : FAILED(encoder) ? encoder : rotate;
     }
-    const auto modulePath = wil::GetModuleFileNameW<std::wstring>(reinterpret_cast<HMODULE>(&__ImageBase));
     RETURN_IF_FAILED(parity::mft::RegisterDecoder(modulePath));
     return parity::mft::RegisterEncoder(modulePath);
 }

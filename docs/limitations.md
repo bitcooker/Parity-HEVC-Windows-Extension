@@ -83,11 +83,14 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
   requested QP.
 - Its input type says BT.601, but it converts RGB with BT.709 coefficients: decoded as
   BT.601 the result had 38 dB PSNR, as BT.709 51 dB. The encoder signals BT.709 for
-  full-range input. It writes no `colr` box, so decoders take colour from the HEVC VUI.
+  full-range input. Windows then writes a matching `colr` box.
+- Its conversion's integer coefficients add up to 255/256, so grey 129 to 255 come out 1
+  low. Unchecked, every save darkened a photo by about 0.35 levels (-2.8 after 8 saves, 35
+  dB PSNR); the encoder adds the 1 back (0.1 levels and 37 dB after 8 saves).
 - A WIC encoder of our own cannot take over HEIF saving: WIC lists Microsoft's packaged
   HEIF encoder before every registered one (HKCU and HKLM alike), and
   `CreateEncoder(GUID_ContainerFormatHeif)` takes the first. So rotating in Photo Viewer
-  or Photos stays a re-encode; the Explorer commands are the lossless way.
+  or Photos stays a re-encode; rotating in Explorer is the lossless way.
 - Apps that were running before installation, such as Photos in the background, keep
   failing (0-byte files) until restarted.
 - **Metadata on saving.** Windows' HEIF encoder copies EXIF and XMP only from
@@ -126,8 +129,13 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
 - **Saving HEIC from Windows apps re-encodes the picture** (Photos and Paint "Save as",
   rotating in Photos and Photo Viewer): Windows' HEIF encoder decodes, converts and
   encodes again through our x265 encoder (phase 10), losing a little quality each time
-  (about 44 to 46 dB PSNR at the default setting, at about the original size). Lossless rotation is the Explorer command
-  (phase 9). Like decoding in Paint, saving needs the per-user preferred-transform entries (above).
+  (about 44 to 46 dB PSNR at the default setting, at about the original size). Rotating
+  in Explorer is lossless (phase 9). Like decoding in Paint, saving needs the per-user
+  preferred-transform entries (above).
+- **Explorer's rotate commands are taken over per user,** and uninstalling restores them for
+  the users signed in at that moment. A user who was not signed in keeps an entry naming the
+  removed DLL, and their "Rotate right/left" fail until the extension is installed again or
+  the key `HKCU\Software\Classes\CLSID\{FFE2A43C-56B9-4bf5-9A79-CC6D4285608A}` is deleted.
 - **x64 only.** 32-bit programs and ARM64 Windows are not served.
 - **HEVC only.** AVIF and other HEIF codecs are not included (Windows' AV1 extension
   handles AVIF).

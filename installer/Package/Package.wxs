@@ -7,11 +7,12 @@
 
   - machine-wide, elevated (LocalSystem): regsvr32 ParityHeif.dll, regsvr32 /n /i:machine ParityHevc.dll;
   - for the installing user, as that user: regsvr32 /n /i:user ParityHevc.dll (preferred HEVC decoder and
-    encoder in HKCU, which Paint, Photos and saving HEIC need);
+    encoder in HKCU, which Paint, Photos and saving HEIC need; lossless rotate commands in Explorer);
   - for every other user at their next sign-in: the same command through Active Setup.
 
-  Uninstalling reverses the machine-wide part and the installing user's part. Other users keep their
-  preferred-transform values; they name classes that no longer exist, which Media Foundation ignores.
+  Uninstalling reverses the machine-wide part and the installing user's part, and restores Explorer's
+  rotate commands for every signed-in user. Other users keep their preferred-transform values; they name
+  classes that no longer exist, which Media Foundation ignores.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Parity HEVC Extension" Manufacturer="bitcooker" Version="$(var.Version)"

@@ -12,7 +12,9 @@
 #include <wrl/module.h>
 
 #include "Common/D3d11HevcDecoder.h"
+#include "Common/PhotoViewerRotate.h"
 #include "Common/Tracing.h"
+#include "ExplorerRotate.h"
 #include "HeifDecoder.h"
 #include "HostPolicy.h"
 #include "Registration.h"
@@ -51,12 +53,16 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** object)
         }
         return CLASS_E_CLASSNOTAVAILABLE;
     }
+    if (clsid == parity::CLSID_PhotoViewerRotate)
+    {
+        return parity::wic::GetExplorerRotateClassObject(iid, object);
+    }
     return Module<InProc>::GetModule().GetClassObject(clsid, iid, object);
 }
 
 STDAPI DllCanUnloadNow()
 {
-    if (Module<InProc>::GetModule().GetObjectCount() != 0)
+    if (Module<InProc>::GetModule().GetObjectCount() != 0 || parity::wic::HasExplorerRotateObjects())
     {
         return S_FALSE;
     }
@@ -71,7 +77,8 @@ try
     const auto modulePath = wil::GetModuleFileNameW<std::wstring>(reinterpret_cast<HMODULE>(&__ImageBase));
     RETURN_IF_FAILED(parity::wic::RegisterDecoder(modulePath));
     RETURN_IF_FAILED(parity::wic::RegisterShellHandlers());
-    RETURN_IF_FAILED(parity::wic::RegisterRotateCommands(modulePath.substr(0, modulePath.find_last_of(L'\\') + 1)));
+    // Versions up to 0.1.0 added "(lossless)" commands; Explorer's own rotate commands now are (see ExplorerRotate.h).
+    RETURN_IF_FAILED(parity::wic::UnregisterRotateCommands());
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return S_OK;
 }

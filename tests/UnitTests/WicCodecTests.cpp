@@ -2,6 +2,8 @@
 // Copyright (C) 2026 bitcooker
 
 #include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <wincodec.h>
 #include <wincodecsdk.h>
 
@@ -18,6 +20,7 @@
 #include <wil/resource.h>
 #include <wil/win32_helpers.h>
 
+#include "Common/PhotoViewerRotate.h"
 #include "TestData.h"
 #include "WicCodec/Guids.h"
 
@@ -464,6 +467,69 @@ namespace
         data.resize(200);
 
         EXPECT_EQ(decoder->Initialize(StreamOf(data).get(), WICDecodeMetadataCacheOnDemand), WINCODEC_ERR_BADIMAGE);
+    }
+
+    // The stand-in for Photo Viewer's handler, which Explorer's rotate commands run.
+    TEST_F(WicCodec, ExplorerRotateTurnsHeifFilesWithoutReencoding)
+    {
+        const std::wstring server = std::wstring(L"SOFTWARE\\Classes\\CLSID\\") + parity::kPhotoViewerRotateClsid +
+                                    L"\\InprocServer32";
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, server.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) !=
+            ERROR_SUCCESS)
+        {
+            GTEST_SKIP() << "Windows Photo Viewer's rotate handler is not available";
+        }
+
+        const std::filesystem::path path =
+            std::filesystem::temp_directory_path() / (L"parity-rotate-" + std::to_wstring(GetCurrentProcessId()) + L".heic");
+        std::filesystem::copy_file(TestDataPath(L"orientation-1.heic"), path,
+                                   std::filesystem::copy_options::overwrite_existing);
+        const auto remove = wil::scope_exit([&path] { std::filesystem::remove(path); });
+        const auto size = [this, &path] {
+            wil::com_ptr<IStream> stream;
+            std::pair<UINT, UINT> result{};
+            wil::com_ptr<IWICBitmapDecoder> decoder;
+            wil::com_ptr<IWICBitmapFrameDecode> frame;
+            if (SUCCEEDED(SHCreateStreamOnFileEx(path.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, nullptr,
+                                                 &stream)) &&
+                SUCCEEDED(codec_.CreateDecoder(&decoder)) &&
+                SUCCEEDED(decoder->Initialize(stream.get(), WICDecodeMetadataCacheOnDemand)) &&
+                SUCCEEDED(decoder->GetFrame(0, &frame)))
+            {
+                (void)frame->GetSize(&result.first, &result.second);
+            }
+            return result;
+        };
+        const auto before = size();
+        ASSERT_NE(before.first, before.second);
+
+        wil::unique_cotaskmem_ptr<ITEMIDLIST> id;
+        ASSERT_HRESULT_SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, wil::out_param(id), 0, nullptr));
+        wil::com_ptr<IShellItemArray> items;
+        PCIDLIST_ABSOLUTE ids[] = {id.get()};
+        ASSERT_HRESULT_SUCCEEDED(SHCreateShellItemArrayFromIDLists(1, ids, &items));
+        wil::com_ptr<IDataObject> data;
+        ASSERT_HRESULT_SUCCEEDED(items->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data)));
+
+        wil::com_ptr<IClassFactory> factory;
+        ASSERT_HRESULT_SUCCEEDED(codec_.Get<DllGetClassObjectFn>("DllGetClassObject")(
+            parity::CLSID_PhotoViewerRotate, IID_PPV_ARGS(&factory)));
+        wil::com_ptr<IShellExtInit> init;
+        ASSERT_HRESULT_SUCCEEDED(factory->CreateInstance(nullptr, IID_PPV_ARGS(&init)));
+        EXPECT_EQ(codec_.Get<DllFunctionFn>("DllCanUnloadNow")(), S_FALSE);
+        ASSERT_HRESULT_SUCCEEDED(init->Initialize(nullptr, data.get(), nullptr));
+        const auto menu = init.query<IContextMenu>();
+        CMINVOKECOMMANDINFO command{sizeof(command)};
+        command.lpVerb = "rotate90";
+        ASSERT_HRESULT_SUCCEEDED(menu->InvokeCommand(&command));
+
+        // ParityRotate.exe runs on its own.
+        const std::pair<UINT, UINT> turned{before.second, before.first};
+        for (int i = 0; i < 100 && size() != turned; ++i)
+        {
+            Sleep(100);
+        }
+        EXPECT_EQ(size(), turned);
     }
 
     // Redirects HKEY_LOCAL_MACHINE to a scratch key under HKEY_CURRENT_USER for the lifetime of the
