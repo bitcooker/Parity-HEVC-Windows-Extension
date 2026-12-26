@@ -93,12 +93,17 @@ namespace
     // Renames every loaded DLL and program in 'folder' aside, which Windows allows, and puts a copy back
     // under its name. Running programs keep the renamed file, so Windows Installer replaces or removes the
     // copy without asking to close them; the copy keeps the installation working if setup stops early.
-    // The renamed files are deleted by a later run, or at the next restart.
+    // The renamed files are deleted by a later run, or at the next restart. They must not be named *.old:
+    // versions up to 0.1.0.45 remove those while uninstalling, and would find them in use.
     int MoveAside(const std::wstring& folder)
     {
-        for (const auto& old : Files(folder + L"\\*.old"))
+        // *.old: left by tools/Install.ps1.
+        for (const wchar_t* pattern : {L"\\*.replaced", L"\\*.old"})
         {
-            DeleteFileW(old.c_str());
+            for (const auto& old : Files(folder + pattern))
+            {
+                DeleteFileW(old.c_str());
+            }
         }
         int failures = 0;
         bool moved = false;
@@ -110,7 +115,7 @@ namespace
                 {
                     continue;
                 }
-                const std::wstring aside = file + L"." + std::to_wstring(GetTickCount64()) + L".old";
+                const std::wstring aside = file + L"." + std::to_wstring(GetTickCount64()) + L".replaced";
                 if (!MoveFileExW(file.c_str(), aside.c_str(), 0))
                 {
                     Log((L"Could not move " + file).c_str());
