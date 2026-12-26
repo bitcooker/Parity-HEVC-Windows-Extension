@@ -75,10 +75,13 @@ settings (vcpkg) away from the WiX projects.
 - **`.github/workflows/release.yml`** publishes a release when a version tag is pushed (see
   below). It creates the GitHub Release with `ParityHevcExtension-<version>-Setup.exe`,
   `ParityHevcExtension-<version>.msi` and `SHA256SUMS.txt`, with short notes (from
-  `.github/release-notes.md`): the `feat`, `perf` and `fix` commits since the previous
-  release as *New*, *Faster* and *Fixed*, and the downloads. So write those commit subjects
-  for users. By hand: `gh workflow run release.yml -f bump=minor`, with `-f draft=true` for
-  a draft that creates no tag until it is published.
+  `.github/release-notes.md`): the commit subjects since the previous release and the
+  downloads. Commits follow [Conventional Commits](https://www.conventionalcommits.org):
+  `feat`, `perf` and `fix` are listed as *New*, *Faster* and *Fixed*; `docs`, `test`,
+  `chore`, `ci`, `build`, `style` and `refactor` are left out; anything else, such as a
+  subject without a type, is listed under *Other changes*. So write subjects for users. By
+  hand: `gh workflow run release.yml -f bump=minor`, with `-f draft=true` for a draft that
+  creates no tag until it is published.
 
 ## Versioning and releases
 

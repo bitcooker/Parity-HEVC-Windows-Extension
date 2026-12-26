@@ -1,5 +1,5 @@
 # Publishes a GitHub Release with the setup, the MSI and their SHA-256 checksums, described in notes made
-# from .github/release-notes.md and the feat, perf and fix commits since the previous release.
+# from .github/release-notes.md and the commit subjects since the previous release.
 #
 # Two ways to start it:
 # - By hand (Actions > Release > Run workflow): nothing to type. It releases version.txt if that version has
@@ -165,17 +165,24 @@ jobs:
           cp artifact/ParityHevcExtension.msi "assets/$msi"
           (cd assets && sha256sum "$setup" "$msi" > SHA256SUMS.txt)
 
-          # What changed: the feat, perf and fix commits since the previous release.
+          # What changed since the previous release: the feat, perf and fix commits, then any that do not
+          # follow that pattern, so that none goes missing unnoticed. Docs, tests and upkeep are left out.
           repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           previous=$(git describe --tags --abbrev=0 --match 'v*' "$SHA^" 2>/dev/null || true)
+          subjects=$(git log --reverse --no-merges --format=%s "${previous:+$previous..}$SHA")
           changes=''
-          for section in feat:New perf:Faster fix:Fixed; do
-            list=$(git log --reverse --format=%s "${previous:+$previous..}$SHA" |
-              sed -nE "s/^${section%:*}(\([^)]*\))?!?: (.*)/- \u\2/p")
-            if [[ -n "$list" ]]; then
-              changes+="### ${section#*:}"$'\n'"$list"$'\n\n'
+          add_section() {
+            if [[ -n "$2" ]]; then
+              changes+="### $1"$'\n'"$2"$'\n\n'
             fi
+          }
+          for section in feat:New perf:Faster fix:Fixed; do
+            add_section "${section#*:}" \
+              "$(sed -nE "s/^${section%:*}(\([^)]*\))?!?: (.*)/- \u\2/p" <<< "$subjects")"
           done
+          known='feat|perf|fix|docs|test|chore|ci|build|style|refactor'
+          add_section 'Other changes' \
+            "$(sed -E "/^($known)(\([^)]*\))?!?: /d; s/^(.)/- \u\1/" <<< "$subjects")"
           changes="${changes%$'\n\n'}"
           changelog="$repo/commits/$TAG"
           if [[ -n "$previous" ]]; then
