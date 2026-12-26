@@ -1,5 +1,5 @@
 # Publishes a GitHub Release with the setup, the MSI and their SHA-256 checksums, described in notes made
-# from .github/release-notes.md plus GitHub's generated list of changes.
+# from .github/release-notes.md and the feat, perf and fix commits since the previous release.
 #
 # Two ways to start it:
 # - By hand (Actions > Release > Run workflow): nothing to type. It releases version.txt if that version has
@@ -145,6 +145,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0   # the commits since the previous release, for the notes
 
       - uses: actions/download-artifact@v8
         with:
@@ -169,12 +170,32 @@ jobs:
           cp artifact/ParityHevcExtensionSetup.exe "assets/$setup"
           cp artifact/ParityHevcExtension.msi "assets/$msi"
           (cd assets && sha256sum "$setup" "$msi" > SHA256SUMS.txt)
+
+          # What changed: the feat, perf and fix commits since the previous release.
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$SHA^" 2>/dev/null || true)
+          changes=''
+          for section in feat:New perf:Faster fix:Fixed; do
+            list=$(git log --reverse --format=%s "${previous:+$previous..}$SHA" |
+              sed -nE "s/^${section%:*}(\([^)]*\))?!?: (.*)/- \u\2/p")
+            if [[ -n "$list" ]]; then
+              changes+="### ${section#*:}"$'\n'"$list"$'\n\n'
+            fi
+          done
+          changes="${changes%$'\n\n'}"
+          changelog="$repo/commits/$TAG"
+          if [[ -n "$previous" ]]; then
+            changelog="$repo/compare/$previous...$TAG"
+          fi
+
           notes=$(< .github/release-notes.md)
           notes="${notes//\{\{SETUP\}\}/$setup}"
           notes="${notes//\{\{MSI\}\}/$msi}"
-          notes="${notes//\{\{VERSION\}\}/$VERSION}"
           notes="${notes//\{\{BUILDVERSION\}\}/$BUILT}"
-          notes="${notes//\{\{CHECKSUMS\}\}/$(< assets/SHA256SUMS.txt)}"
+          notes="${notes//\{\{TAG\}\}/$TAG}"
+          notes="${notes//\{\{REPO\}\}/$repo}"
+          notes="${notes//\{\{CHANGELOG\}\}/$changelog}"
+          notes="${notes//\{\{CHANGES\}\}/"${changes:-Maintenance release.}"}"
           printf '%s\n' "$notes" > notes.md
           echo "SETUP=$setup" >> "$GITHUB_ENV"
           echo "MSI=$msi" >> "$GITHUB_ENV"
@@ -187,7 +208,5 @@ jobs:
           gh release create "$TAG" $DRAFT \
             --target "$SHA" \
             --title "Parity HEVC Extension $VERSION" \
-            --notes-file notes.md --generate-notes \
-            "assets/$SETUP#Setup (recommended): runtime, extension and HEIF Image Extension" \
-            "assets/$MSI#MSI package: the extension alone, for msiexec and managed installs" \
-            "assets/SHA256SUMS.txt#SHA-256 checksums"
+            --notes-file notes.md \
+            "assets/$SETUP" "assets/$MSI" assets/SHA256SUMS.txt

@@ -79,7 +79,7 @@ Store, which Paint and Photos read and save HEIC through.
 
 1. Get the setup:
    - from the repository's **Releases** page: `ParityHevcExtension-<version>-Setup.exe`
-     (each release lists its files and checksums), or
+     (each release lists its files), or
    - by building it: `tools/Build-Installer.ps1` (see [Building from source](#building-from-source)),
      which writes `out\installer\ParityHevcExtensionSetup.exe`.
 2. Run it and accept the licence; Windows asks for administrator rights. It is not
