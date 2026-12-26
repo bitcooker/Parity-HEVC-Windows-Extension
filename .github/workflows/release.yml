@@ -4,8 +4,9 @@
 # Two ways to start it:
 # - By hand (Actions > Release > Run workflow): nothing to type. It releases version.txt if that version has
 #   no tag yet, and otherwise the next version (patch by default; minor or major to choose). If the version
-#   changes, it commits version.txt ("chore: release X.Y.Z") to the selected branch, then tags that commit,
-#   builds it and publishes. A version can also be given explicitly.
+#   changes, it commits version.txt ("chore: release X.Y.Z") to the selected branch, then builds that commit
+#   and publishes; the tag is created only with the release, so a failed build leaves none behind. A version
+#   can also be given explicitly.
 # - By pushing a tag vX.Y.Z that matches version.txt, for example with tools/Bump-Version.ps1 -Push.
 #
 # The tag must match version.txt before anything is built, and the built binaries and setup (version.txt plus
@@ -61,7 +62,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           BUMP: ${{ inputs.bump }}
           REQUESTED: ${{ inputs.version }}
-          DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
           semver='^[0-9]+\.[0-9]+\.[0-9]+$'
@@ -105,19 +105,13 @@ jobs:
             exit 1
           fi
 
-          if [[ "$EVENT" != push ]]; then
+          if [[ "$EVENT" != push && "$version" != "$current" ]]; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            if [[ "$version" != "$current" ]]; then
-              echo "$version" > version.txt
-              git add version.txt
-              git commit -q -m "chore: release $version"
-              git push origin "HEAD:$GITHUB_REF_NAME"
-            fi
-            if [[ "$DRAFT" != true ]]; then
-              git tag -a "$tag" -m "Parity HEVC Extension $version"
-              git push origin "$tag"
-            fi
+            echo "$version" > version.txt
+            git add version.txt
+            git commit -q -m "chore: release $version"
+            git push origin "HEAD:$GITHUB_REF_NAME"
           fi
 
           sha=$(git rev-parse HEAD)

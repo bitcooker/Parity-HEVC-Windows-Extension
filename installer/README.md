@@ -101,9 +101,10 @@ higher ones. A version is therefore written like `0.2.0.57`.
   typed: it releases the version in `version.txt` if that has no release yet, and otherwise
   the next one (*patch* by default, or *minor* or *major*); an exact version can be given
   instead. If the version changes, the workflow commits `version.txt`
-  (*chore: release X.Y.Z*, by github-actions) to the selected branch, tags the commit,
-  builds it and publishes the release. With *draft*, the release is not published and the
-  tag is created only when you publish it.
+  (*chore: release X.Y.Z*, by github-actions) to the selected branch, builds that commit and
+  publishes the release, which creates the tag; a failed build leaves no tag, and the next
+  run releases the same version. With *draft*, the release is not published and the tag is
+  created only when you publish it.
 - **Locally:** `tools/Bump-Version.ps1 0.2.0 -Push` writes `0.2.0` to `version.txt`, commits
   *chore: release 0.2.0* (signed, if Git signs your commits), creates the annotated tag
   `v0.2.0` and pushes both; the pushed tag starts the release workflow. Without `-Push` it

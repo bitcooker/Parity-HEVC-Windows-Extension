@@ -433,9 +433,10 @@ namespace
             return device;
         };
         const ComPtr<ID3D11Device> device = createDevice();
-        if (!device)
+        ComPtr<ID3D11VideoDevice> video;
+        if (!device || FAILED(device.As(&video)))
         {
-            GTEST_SKIP() << "no GPU";
+            GTEST_SKIP() << "no GPU that decodes video";
         }
         UINT token = 0;
         ComPtr<IMFDXGIDeviceManager> manager;
