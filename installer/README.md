@@ -40,9 +40,17 @@ folder; the setup shows the licence, to be accepted, before installing.
   [docs/limitations.md](../docs/limitations.md) about the rotate commands.
 
 Upgrades remove the old version completely first, so any build can replace any other of
-the same or an older version. Files in use (Explorer keeps `ParityHeif.dll` loaded) are
-handled by Windows Installer: it offers to close the programs, or replaces the files at
-the next restart.
+the same or an older version.
+
+**Nothing has to be closed.** Explorer, Photos, browsers and players keep the DLLs loaded,
+which would make Windows Installer ask to close them (the removal of the old version too)
+or restart the PC. So before it looks for files in use, the MSI runs `ParitySetupHelper.exe
+--move-aside`: each loaded DLL or program in the install folder is renamed to
+`<name>.<number>.old`, which Windows allows, and a copy is put back under its name. Running
+programs keep the renamed file until they exit; new ones load the new version. The copy
+keeps the old installation working if setup stops early, and the `.old` files are deleted
+by a later setup run or at the next restart. This needs elevation, which the setup has; the
+MSI run by hand without it falls back to Windows Installer's usual question.
 
 An installation made with `tools/Install.ps1` must be removed with `tools/Uninstall.ps1`
 first: the MSI refuses to install over it, and the scripts refuse to run while the MSI is

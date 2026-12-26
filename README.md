@@ -84,8 +84,9 @@ Store, which Paint and Photos read and save HEIC through.
      which writes `out\installer\ParityHevcExtensionSetup.exe`.
 2. Run it and accept the licence; Windows asks for administrator rights. It is not
    code-signed, so SmartScreen may warn first ("More info" > "Run anyway").
-3. Restart Explorer (or sign out and in) and end Photos in Task Manager, so that running
-   programs load the extension.
+3. Nothing needs to be closed, before or after. Programs that were already running (Explorer,
+   Photos, Firefox) keep using what they had until restarted; sign out and in to switch them
+   all to the new version at once.
 
 Other user accounts are set up at their next sign-in. Silent installation:
 `ParityHevcExtensionSetup.exe /quiet`. The MSI alone (`ParityHevcExtension.msi`) is for
@@ -200,7 +201,8 @@ src/Common/          shared code: HEIF reading, HEVC bitstream, colour, rotation
 src/WicCodec/        ParityHeif.dll: WIC decoder, metadata, Explorer registration
 src/HevcDecoderMft/  ParityHevc.dll: HEVC decoder and encoder for Media Foundation
 src/RotateTool/      ParityRotate.exe: lossless rotation for Explorer's rotate commands
-src/SetupHelper/     ParitySetupHelper.exe: installs the HEIF Image Extension during setup
+src/SetupHelper/     ParitySetupHelper.exe: installs the HEIF Image Extension during setup, and
+                     moves loaded DLLs aside so that nothing has to be closed
 installer/           WiX projects: the MSI and the setup bundle
 tests/UnitTests/     GoogleTest unit tests
 tests/Integration/   WicDecodeCheck and scripts that decode through WIC and the shell

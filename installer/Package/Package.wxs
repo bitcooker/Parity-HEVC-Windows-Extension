@@ -51,8 +51,6 @@
     <ComponentGroup Id="ProductFiles" Directory="INSTALLFOLDER">
       <Component Id="ParityHeif" Bitness="always64">
         <File Id="ParityHeif.dll" Source="$(var.BinDir)ParityHeif.dll" KeyPath="yes" />
-        <!-- Left by tools/Install.ps1 when it replaced a DLL that was in use. -->
-        <RemoveFile Id="OldDlls" Name="*.old" On="both" />
       </Component>
       <Component Id="ParityHevc" Bitness="always64">
         <File Id="ParityHevc.dll" Source="$(var.BinDir)ParityHevc.dll" KeyPath="yes" />
@@ -136,7 +134,16 @@
     <CustomAction Id="ReregisterHevcUser" DllEntry="WixQuietExec" BinaryRef="Wix4UtilCA_X64" Execute="rollback"
                   Impersonate="yes" Return="ignore" />
 
+    <!-- No "close these programs" prompts: before Windows Installer looks for files in use (InstallValidate,
+         here and in the removal of an old version), loaded DLLs are renamed aside (ParitySetupHelper.cpp).
+         Running programs keep the old version until restarted. Needs elevation, which the setup has;
+         without it, Windows Installer asks as usual. -->
+    <Binary Id="SetupHelper" SourceFile="$(var.BinDir)ParitySetupHelper.exe" />
+    <CustomAction Id="MoveAside" BinaryRef="SetupHelper" ExeCommand="--move-aside &quot;[INSTALLFOLDER].&quot;"
+                  Execute="immediate" Return="ignore" />
+
     <InstallExecuteSequence>
+      <Custom Action="MoveAside" Before="InstallValidate" />
       <!-- Removal (also of the old version during an upgrade), while the files are still there; each with
            its rollback first. -->
       <Custom Action="ReregisterHevcUser" Before="UnregisterHevcUser" Condition="REMOVE~=&quot;ALL&quot;" />

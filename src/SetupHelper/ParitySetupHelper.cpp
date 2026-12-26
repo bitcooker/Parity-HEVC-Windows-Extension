@@ -8,11 +8,17 @@
 //
 // Exit code 0 when the extension is present afterwards, 1 when it could not be installed; the bundle
 // treats both as success, since the WIC decoder works without it. Notes go to %TEMP%\ParitySetupHelper.log.
+//
+// The MSI also runs it as "ParitySetupHelper --move-aside <folder>", before Windows Installer looks for
+// files in use, so that setup never asks to close programs (see MoveAside).
 
 #include <windows.h>
 
+#include <shellapi.h>
+
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
@@ -53,6 +59,84 @@ namespace
         return false;
     }
 
+    std::vector<std::wstring> Files(const std::wstring& pattern)
+    {
+        std::vector<std::wstring> files;
+        const std::wstring folder = pattern.substr(0, pattern.find_last_of(L'\\') + 1);
+        WIN32_FIND_DATAW found{};
+        const HANDLE search = FindFirstFileW(pattern.c_str(), &found);
+        if (search != INVALID_HANDLE_VALUE)
+        {
+            do
+            {
+                files.push_back(folder + found.cFileName);
+            } while (FindNextFileW(search, &found));
+            FindClose(search);
+        }
+        return files;
+    }
+
+    // A loaded DLL or running program cannot be opened for writing.
+    bool IsLoaded(const std::wstring& file)
+    {
+        const HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE,
+                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                          OPEN_EXISTING, 0, nullptr);
+        if (handle != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(handle);
+            return false;
+        }
+        return GetLastError() == ERROR_SHARING_VIOLATION || GetLastError() == ERROR_USER_MAPPED_FILE;
+    }
+
+    // Renames every loaded DLL and program in 'folder' aside, which Windows allows, and puts a copy back
+    // under its name. Running programs keep the renamed file, so Windows Installer replaces or removes the
+    // copy without asking to close them; the copy keeps the installation working if setup stops early.
+    // The renamed files are deleted by a later run, or at the next restart.
+    int MoveAside(const std::wstring& folder)
+    {
+        for (const auto& old : Files(folder + L"\\*.old"))
+        {
+            DeleteFileW(old.c_str());
+        }
+        int failures = 0;
+        bool moved = false;
+        for (const wchar_t* pattern : {L"\\*.dll", L"\\*.exe"})
+        {
+            for (const auto& file : Files(folder + pattern))
+            {
+                if (!IsLoaded(file))
+                {
+                    continue;
+                }
+                const std::wstring aside = file + L"." + std::to_wstring(GetTickCount64()) + L".old";
+                if (!MoveFileExW(file.c_str(), aside.c_str(), 0))
+                {
+                    Log((L"Could not move " + file).c_str());
+                    ++failures;
+                    continue;
+                }
+                if (!CopyFileW(aside.c_str(), file.c_str(), TRUE))
+                {
+                    Log((L"Could not copy back " + file).c_str());
+                    MoveFileExW(aside.c_str(), file.c_str(), 0);
+                    ++failures;
+                    continue;
+                }
+                Log((L"Moved aside " + file).c_str());
+                MoveFileExW(aside.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                moved = true;
+            }
+        }
+        if (moved)
+        {
+            // Removed at the restart only if the uninstallation left it empty.
+            MoveFileExW(folder.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
+        return failures == 0 ? 0 : 1;
+    }
+
     // Runs winget and returns its exit code, or -1 when it could not be started.
     long RunWinget()
     {
@@ -87,6 +171,12 @@ namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
+    int count = 0;
+    wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (arguments != nullptr && count == 3 && wcscmp(arguments[1], L"--move-aside") == 0)
+    {
+        return MoveAside(arguments[2]);
+    }
     winrt::init_apartment();
     if (HasExtension())
     {

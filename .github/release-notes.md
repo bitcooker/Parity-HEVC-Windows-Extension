@@ -27,8 +27,8 @@ The files are not code-signed, so Windows SmartScreen may warn before running th
 ## Installing
 
 1. Download **`{{SETUP}}`** and run it; Windows asks for administrator rights.
-2. Restart Explorer (or sign out and in) and end Photos in Task Manager, so that programs that
-   were running pick up the extension.
+2. Nothing needs to be closed. Programs that were already running (Explorer, Photos, browsers)
+   keep using what they had until restarted; sign out and in to switch them all at once.
 
 Every user account of the PC is set up at its next sign-in. Silent installation:
 `{{SETUP}} /quiet` (setup), or `msiexec /i {{MSI}} /qn` (MSI, with the runtime installed).
