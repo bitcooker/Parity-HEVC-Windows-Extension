@@ -1,4 +1,4 @@
-# Publishes a GitHub Release with the setup, the MSI and their SHA-256 checksums, described in notes made
+# Publishes a GitHub Release with the setup and its SHA-256 checksum, described in notes made
 # from .github/release-notes.md and the commit subjects since the previous release.
 #
 # Two ways to start it:
@@ -159,11 +159,11 @@ jobs:
         shell: bash
         run: |
           mkdir assets
+          # Only the setup: the MSI inside it, installed by itself, would leave the setup's entry in
+          # Settings > Apps behind.
           setup="ParityHevcExtension-$VERSION-Setup.exe"
-          msi="ParityHevcExtension-$VERSION.msi"
           cp artifact/ParityHevcExtensionSetup.exe "assets/$setup"
-          cp artifact/ParityHevcExtension.msi "assets/$msi"
-          (cd assets && sha256sum "$setup" "$msi" > SHA256SUMS.txt)
+          (cd assets && sha256sum "$setup" > SHA256SUMS.txt)
 
           # What changed since the previous release: the feat, perf and fix commits, then any that do not
           # follow that pattern, so that none goes missing unnoticed. Docs, tests and upkeep are left out.
@@ -191,7 +191,6 @@ jobs:
 
           notes=$(< .github/release-notes.md)
           notes="${notes//\{\{SETUP\}\}/$setup}"
-          notes="${notes//\{\{MSI\}\}/$msi}"
           notes="${notes//\{\{BUILDVERSION\}\}/$BUILT}"
           notes="${notes//\{\{TAG\}\}/$TAG}"
           notes="${notes//\{\{REPO\}\}/$repo}"
@@ -199,7 +198,6 @@ jobs:
           notes="${notes//\{\{CHANGES\}\}/"${changes:-Maintenance release.}"}"
           printf '%s\n' "$notes" > notes.md
           echo "SETUP=$setup" >> "$GITHUB_ENV"
-          echo "MSI=$msi" >> "$GITHUB_ENV"
 
       - name: Create the release
         shell: bash
@@ -210,4 +208,4 @@ jobs:
             --target "$SHA" \
             --title "Parity HEVC Extension $VERSION" \
             --notes-file notes.md \
-            "assets/$SETUP" "assets/$MSI" assets/SHA256SUMS.txt
+            "assets/$SETUP" assets/SHA256SUMS.txt

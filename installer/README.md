@@ -12,14 +12,15 @@
      `ParitySetupHelper.exe`), when the user running the setup does not have it. Paint and
      Photos decode HEIC through it, and saving HEIC uses its encoder. A failure here does
      not stop the setup; the log is `%TEMP%\ParitySetupHelper.log`.
-- **`ParityHevcExtension.msi`**, the extension itself, for `msiexec` (it needs the Visual
-  C++ runtime installed already).
+- **`ParityHevcExtension.msi`**, the package inside the setup. It is not released on its
+  own: the setup is what Settings > Apps lists, and installing the MSI by itself over it
+  replaces the files but leaves the setup's entry behind, next to the MSI's.
 
-Both are per machine and need an administrator. Silent install and removal:
-`ParityHevcExtensionSetup.exe /quiet` and `/uninstall /quiet`, or
-`msiexec /i ParityHevcExtension.msi /qn`. Both install `License.txt` (GPL-3.0-or-later) and
-`ThirdPartyNotices.txt` (the licences of x265, FFmpeg, libheif, libde265 and WIL) into the program
-folder; the setup shows the licence, to be accepted, before installing.
+The setup is per machine and needs an administrator. Silent install and removal:
+`ParityHevcExtensionSetup.exe /quiet` and `/uninstall /quiet`. It installs `License.txt`
+(GPL-3.0-or-later) and `ThirdPartyNotices.txt` (the licences of x265, FFmpeg, libheif,
+libde265 and WIL) into the program folder, and shows the licence, to be accepted, before
+installing.
 
 ## What the MSI does
 
@@ -73,8 +74,8 @@ settings (vcpkg) away from the WiX projects.
   first run builds the dependencies (about 40 minutes, FFmpeg being the longest; later runs
   about 3).
 - **`.github/workflows/release.yml`** publishes a release when a version tag is pushed (see
-  below). It creates the GitHub Release with `ParityHevcExtension-<version>-Setup.exe`,
-  `ParityHevcExtension-<version>.msi` and `SHA256SUMS.txt`, with short notes (from
+  below). It creates the GitHub Release with `ParityHevcExtension-<version>-Setup.exe` and
+  `SHA256SUMS.txt`, with short notes (from
   `.github/release-notes.md`): the commit subjects since the previous release and the
   downloads. Commits follow [Conventional Commits](https://www.conventionalcommits.org):
   `feat`, `perf` and `fix` are listed as *New*, *Faster* and *Fixed*; `docs`, `test`,

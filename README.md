@@ -89,9 +89,9 @@ Store, which Paint and Photos read and save HEIC through.
    all to the new version at once.
 
 Other user accounts are set up at their next sign-in. Silent installation:
-`ParityHevcExtensionSetup.exe /quiet`. The MSI alone (`ParityHevcExtension.msi`) is for
-`msiexec` and managed installs on PCs that already have the Visual C++ runtime. Details:
-[installer/README.md](installer/README.md).
+`ParityHevcExtensionSetup.exe /quiet`. Always install with the setup, not the MSI inside
+it: the MSI on its own over a setup installation leaves a second entry in Settings > Apps.
+Details: [installer/README.md](installer/README.md).
 
 ## Using it
 
@@ -142,7 +142,7 @@ when missing.
 ```powershell
 tools/Build.ps1 -Test                    # Release build and unit tests (out\bin\x64\Release)
 tools/Build.ps1 -Configuration Debug     # Debug build
-tools/Build-Installer.ps1                # setup and MSI (out\installer)
+tools/Build-Installer.ps1                # the setup (out\installer)
 ```
 
 The first build compiles the dependencies (FFmpeg, libheif, libde265, x265, WIL, GoogleTest)
@@ -154,7 +154,7 @@ every build adds the number of commits as a fourth part (for example `0.2.0.57`)
 binaries, the setup and Settings > Apps all show. To release, run *Actions > Release* on
 GitHub (it picks the next version itself), or `tools/Bump-Version.ps1 0.2.0 -Push` locally;
 the *Release* workflow then builds and
-publishes the setup, the MSI and checksums, after checking that the tag, `version.txt` and
+publishes the setup and its checksum, after checking that the tag, `version.txt` and
 the built files agree. *Actions > Installer* builds and tests a setup without releasing it
 ([installer/README.md](installer/README.md#versioning-and-releases)).
 
