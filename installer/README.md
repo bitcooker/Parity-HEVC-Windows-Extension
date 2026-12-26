@@ -74,7 +74,7 @@ settings (vcpkg) away from the WiX projects.
   first run builds the dependencies (about 40 minutes, FFmpeg being the longest; later runs
   about 3).
 - **`.github/workflows/release.yml`** publishes a release when a version tag is pushed (see
-  below). It creates the GitHub Release with `ParityHevcExtension-<version>-Setup.exe` and
+  below). It creates the GitHub Release with `ParityHevcExtension-<version>.<build>-Setup.exe` and
   `SHA256SUMS.txt`, with short notes (from
   `.github/release-notes.md`): the commit subjects since the previous release and the
   downloads. Commits follow [Conventional Commits](https://www.conventionalcommits.org):
@@ -97,7 +97,7 @@ higher ones. A version is therefore written like `0.2.0.57`.
 | `ParityHeif.dll`, `ParityHevc.dll`, `ParityRotate.exe`, `ParitySetupHelper.exe` (Properties > Details) | `0.2.0.57`, compiled in from `version.txt` and the build number |
 | The WIC decoder's registration (`tools/Show-WicDecoders.ps1`) | `0.2.0.57` |
 | The setup window, Settings > Apps | `0.2.0.57`: `tools/Build-Installer.ps1` reads it from the built binaries, after checking that all four agree with each other and with `version.txt` |
-| The release | Tag `v0.2.0`, title *Parity HEVC Extension 0.2.0*, assets `…-0.2.0-…`, notes with the build `0.2.0.57` |
+| The release | Tag `v0.2.0`, title *Parity HEVC Extension 0.2.0*, asset `…-0.2.0.57-Setup.exe`, notes starting *Version 0.2.0.57* |
 
 **Making a release**, either way:
 

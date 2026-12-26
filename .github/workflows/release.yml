@@ -161,7 +161,7 @@ jobs:
           mkdir assets
           # Only the setup: the MSI inside it, installed by itself, would leave the setup's entry in
           # Settings > Apps behind.
-          setup="ParityHevcExtension-$VERSION-Setup.exe"
+          setup="ParityHevcExtension-$BUILT-Setup.exe"
           cp artifact/ParityHevcExtensionSetup.exe "assets/$setup"
           (cd assets && sha256sum "$setup" > SHA256SUMS.txt)
 

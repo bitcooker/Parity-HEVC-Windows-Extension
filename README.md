@@ -78,7 +78,7 @@ Store, which Paint and Photos read and save HEIC through.
 ## Installing
 
 1. Get the setup:
-   - from the repository's **Releases** page: `ParityHevcExtension-<version>-Setup.exe`
+   - from the repository's **Releases** page: `ParityHevcExtension-<version>.<build>-Setup.exe`
      (each release lists its files), or
    - by building it: `tools/Build-Installer.ps1` (see [Building from source](#building-from-source)),
      which writes `out\installer\ParityHevcExtensionSetup.exe`.
