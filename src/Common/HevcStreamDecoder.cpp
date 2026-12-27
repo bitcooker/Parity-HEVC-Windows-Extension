@@ -115,6 +115,24 @@ namespace parity::hevc
             return starts;
         }
 
+        // Whether the NAL unit with its header at 'header' (data[header + 2] must exist) is a slice, and
+        // whether a new picture starts with it: a first slice segment, or what only precedes one.
+        struct NalStart
+        {
+            bool slice;
+            bool first;
+        };
+
+        NalStart Classify(std::span<const uint8_t> data, size_t header)
+        {
+            const int type = (data[header] >> 1) & 0x3F;
+            const bool slice = type < 32;
+            const bool first = slice ? (data[header + 2] & 0x80) != 0
+                                     : (type >= 32 && type <= 35) || type == 39 || (type >= 41 && type <= 44) ||
+                                           (type >= 48 && type <= 55);
+            return {slice, first};
+        }
+
         // Splits an Annex B stream into access units, which FFmpeg takes one per packet.
         std::vector<std::span<const uint8_t>> AccessUnits(std::span<const uint8_t> data)
         {
@@ -133,12 +151,7 @@ namespace parity::hevc
                 {
                     continue;
                 }
-                const int type = (data[header] >> 1) & 0x3F;
-                const bool slice = type < 32;
-                // A new picture starts with a first slice segment, or with what only precedes one.
-                const bool first = slice ? (data[header + 2] & 0x80) != 0
-                                         : (type >= 32 && type <= 35) || type == 39 || (type >= 41 && type <= 44) ||
-                                               (type >= 48 && type <= 55);
+                const auto [slice, first] = Classify(data, header);
                 if (sawSlice && first)
                 {
                     units.push_back(data.subspan(unit, start - unit));
@@ -429,8 +442,79 @@ namespace parity::hevc
         return !units.empty();
     }
 
+    bool StreamDecoder::PushStream(std::span<const uint8_t> data, std::optional<int64_t> timestamp)
+    {
+        if (data.empty() || data.size() > kMaxInputBytes - stream_.size())
+        {
+            // Nothing that looks like a picture for this long is not a stream: start afresh.
+            stream_.clear();
+            streamTimes_.clear();
+            scanned_ = 0;
+            sawSlice_ = false;
+            return false;
+        }
+        if (timestamp)
+        {
+            streamTimes_.emplace_back(stream_.size(), *timestamp);
+        }
+        stream_.insert(stream_.end(), data.begin(), data.end());
+        size_t i = scanned_;
+        while (i + 3 <= stream_.size())
+        {
+            if (!(stream_[i] == 0 && stream_[i + 1] == 0 && stream_[i + 2] == 1))
+            {
+                ++i;
+                continue;
+            }
+            size_t header = i + 3;
+            if (header + 2 >= stream_.size())
+            {
+                break; // the rest of the NAL unit's header is still to come
+            }
+            const auto [slice, first] = Classify(stream_, header);
+            if (sawSlice_ && first)
+            {
+                const size_t start = i > 0 && stream_[i - 1] == 0 ? i - 1 : i;
+                TakeAccessUnit(start);
+                header -= start;
+            }
+            sawSlice_ = sawSlice_ || slice;
+            i = header;
+        }
+        scanned_ = i;
+        Continue();
+        return true;
+    }
+
+    void StreamDecoder::TakeAccessUnit(size_t end)
+    {
+        // A timed piece's time goes to the first access unit starting in it, whose start code is at most 4
+        // bytes into the unit.
+        int64_t timestamp = kNoTimestamp;
+        while (!streamTimes_.empty() && streamTimes_.front().first < 4)
+        {
+            timestamp = streamTimes_.front().second;
+            streamTimes_.pop_front();
+        }
+        packets_.emplace_back(NewPacket(std::span<const uint8_t>(stream_).first(end), timestamp));
+        stream_.erase(stream_.begin(), stream_.begin() + static_cast<ptrdiff_t>(end));
+        for (auto& piece : streamTimes_)
+        {
+            piece.first = piece.first > end ? piece.first - end : 0;
+        }
+        scanned_ = 0;
+        sawSlice_ = false;
+    }
+
     void StreamDecoder::Drain()
     {
+        if (sawSlice_)
+        {
+            TakeAccessUnit(stream_.size()); // nothing follows: the last picture is complete
+        }
+        stream_.clear();
+        streamTimes_.clear();
+        scanned_ = 0;
         packets_.emplace_back(nullptr);
         draining_ = true;
         Continue();
@@ -440,6 +524,10 @@ namespace parity::hevc
     {
         packets_.clear();
         frames_.clear();
+        stream_.clear();
+        streamTimes_.clear();
+        scanned_ = 0;
+        sawSlice_ = false;
         draining_ = false;
         errors_ = 0;
         if (context_ != nullptr)

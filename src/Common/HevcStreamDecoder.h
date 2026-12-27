@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 struct AVBufferRef;
@@ -94,6 +95,14 @@ namespace parity::hevc
         // Returns false for data that cannot be pushed; the decoder stays usable.
         bool Push(std::span<const uint8_t> data, int64_t timestamp);
 
+        // The timestamp of a picture pushed without one.
+        static constexpr int64_t kNoTimestamp = INT64_MIN;
+
+        // Pushes a piece of an Annex B byte stream cut anywhere, as MPEG transport streams are delivered;
+        // each access unit is decoded once the next one starts, or on Drain. 'timestamp', if any, belongs
+        // to the first access unit that starts in the piece.
+        bool PushStream(std::span<const uint8_t> data, std::optional<int64_t> timestamp);
+
         // No more input for now: decodes everything pending, so that all pictures become available
         // through NextFrame. Afterwards the decoder accepts input as a fresh stream.
         void Drain();
@@ -131,6 +140,8 @@ namespace parity::hevc
 
         void Create();
         void Destroy() noexcept;
+        // Queues the first 'end' bytes of the stream of PushStream as an access unit.
+        void TakeAccessUnit(size_t end);
         // Decodes until input runs out, the queue is full, or a drain has finished.
         void Continue();
         // Queues 'frame', downloading it from the GPU first if needed.
@@ -149,5 +160,9 @@ namespace parity::hevc
         int errors_ = 0; // decoding errors since the last picture
         std::deque<Packet> packets_; // access units not yet decoded; null: end of stream (drain)
         std::deque<DecodedFrame> frames_; // in output order
+        std::vector<uint8_t> stream_;     // PushStream's bytes not yet made into access units
+        std::deque<std::pair<size_t, int64_t>> streamTimes_; // where timed pieces start in stream_
+        size_t scanned_ = 0;      // start codes of stream_ are handled up to here
+        bool sawSlice_ = false;   // stream_ holds a slice of the current access unit
     };
 }

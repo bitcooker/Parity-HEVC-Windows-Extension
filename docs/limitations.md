@@ -125,6 +125,10 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
   10-bit at 200, and a seek, which decodes every frame from the previous keyframe (8 s
   apart in phone videos), takes about 0.3 s for 1080p and 1.3 s for 4K. Without it, frames
   are copied to system memory (about 280 and 70 frames per second).
+- **Dolby Vision is shown without its enhancements:** only the base layer is decoded; the
+  metadata (RPU) and enhancement layer are ignored. Profiles whose base layer plays on its
+  own (such as 4, 7 and 8) look right, in SDR or HDR10 as the base layer is; profile 5,
+  which has no such base layer, shows wrong colours (purple and green).
 - **Some Samsung crops are not shown:** a file whose declared size (`ispe`) is the coded
   size before the video's own cropping (such as 1848 x 1896 declared for 1848 x 1892
   decoded) is refused by libheif ("Decoded image does not have the size signaled"), so

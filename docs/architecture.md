@@ -206,7 +206,9 @@ reordering.
   keyframe the source seeks to.
 - **Input:** `MFVideoFormat_HEVC`, `HEVC_ES` and `HVCF`, as Annex B byte stream or NAL
   units with 4-byte lengths; parameter sets from `MF_MT_MPEG_SEQUENCE_HEADER` and in-band.
-  Each sample is one or more whole access units.
+  `HEVC` samples are whole access units. `HEVC_ES` samples are pieces cut anywhere, as
+  Windows' MPEG transport stream source (`.ts`, `.m2ts`) delivers them in 8 KB chunks: the
+  decoder reassembles access units, and a sample's time goes to the first one starting in it.
 - **Output:** NV12 for 8-bit and P010 for 10-bit streams (either can be chosen; the other
   depth is converted), in the pipeline's textures or in system memory, caller-allocated or
   allocated by the decoder.

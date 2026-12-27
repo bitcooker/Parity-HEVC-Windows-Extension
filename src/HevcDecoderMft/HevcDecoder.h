@@ -98,6 +98,8 @@ namespace parity::mft
         bool fullRange_ = false;
         std::optional<hevc::DecodedFrame> pending_; // held back across a format change
         LONGLONG duration_ = 0;
+        LONGLONG nextTime_ = 0;  // for pictures without a time of their own
+        bool unaligned_ = false; // HEVC_ES input: pieces cut anywhere, not one picture each
         bool discontinuity_ = true;
     };
 }

@@ -357,6 +357,16 @@ namespace parity::mft
         fullRange_ = sequence ? sequence->colour.fullRange : false;
         outputType_.Reset();
         pending_.reset();
+        unaligned_ = subtype == MFVideoFormat_HEVC_ES;
+        duration_ = 0;
+        nextTime_ = 0;
+        UINT32 numerator = 0;
+        UINT32 denominator = 0;
+        if (unaligned_ && SUCCEEDED(MFGetAttributeRatio(type, MF_MT_FRAME_RATE, &numerator, &denominator)) &&
+            numerator != 0)
+        {
+            duration_ = LONGLONG{10'000'000} * denominator / numerator; // transport streams give no durations
+        }
         StartDecoder();
         return S_OK;
     }
@@ -516,7 +526,7 @@ namespace parity::mft
         RETURN_HR_IF(MF_E_NOTACCEPTING, pending_ || decoder_->Busy());
 
         LONGLONG time = 0;
-        (void)sample->GetSampleTime(&time);
+        const bool timed = SUCCEEDED(sample->GetSampleTime(&time));
         LONGLONG duration = 0;
         if (SUCCEEDED(sample->GetSampleDuration(&duration)) && duration > 0)
         {
@@ -529,7 +539,15 @@ namespace parity::mft
         RETURN_IF_FAILED(buffer->Lock(&data, nullptr, &length));
         const auto unlock = wil::scope_exit([&] { (void)buffer->Unlock(); });
         // Damaged samples are dropped rather than ending the stream.
-        (void)decoder_->Push(std::span<const uint8_t>(data, length), time);
+        const std::span<const uint8_t> bytes(data, length);
+        if (unaligned_)
+        {
+            (void)decoder_->PushStream(bytes, timed ? std::optional<int64_t>(time) : std::nullopt);
+        }
+        else
+        {
+            (void)decoder_->Push(bytes, time);
+        }
         return S_OK;
     }
     catch (...)
@@ -782,7 +800,9 @@ namespace parity::mft
 
     HRESULT HevcDecoder::StampSample(const hevc::DecodedFrame& frame, IMFSample* sample)
     {
-        RETURN_IF_FAILED(sample->SetSampleTime(frame.timestamp));
+        const LONGLONG time = frame.timestamp == hevc::StreamDecoder::kNoTimestamp ? nextTime_ : frame.timestamp;
+        nextTime_ = time + duration_;
+        RETURN_IF_FAILED(sample->SetSampleTime(time));
         if (duration_ > 0)
         {
             RETURN_IF_FAILED(sample->SetSampleDuration(duration_));

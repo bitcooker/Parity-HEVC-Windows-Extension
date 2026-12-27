@@ -173,6 +173,61 @@ namespace
         ExpectFrameOrder(DecodeUnits(decoder, units));
     }
 
+    // MPEG transport streams deliver the stream in pieces cut anywhere, the time only with the piece in
+    // which a picture starts.
+    TEST(HevcStreamDecoder, ReassemblesPicturesFromPieces)
+    {
+        const std::vector<uint8_t> stream = ReadTestFile(L"video-8bit.hevc");
+        std::vector<size_t> pictureStarts;
+        size_t position = 0;
+        for (const auto& unit : SplitAccessUnits(stream))
+        {
+            pictureStarts.push_back(position);
+            position += unit.size();
+        }
+        for (const size_t piece : {size_t{1}, size_t{7}, size_t{100}, stream.size()})
+        {
+            SCOPED_TRACE(piece);
+            parity::hevc::StreamDecoder decoder(2, {});
+            std::vector<int> lumas;
+            std::vector<int64_t> times;
+            auto collect = [&] {
+                while (auto frame = decoder.NextFrame())
+                {
+                    lumas.push_back(frame->planes[0][frame->strides[0] * 20 + 30]);
+                    times.push_back(frame->timestamp);
+                }
+            };
+            for (size_t i = 0; i < stream.size(); i += piece)
+            {
+                // The time of the first picture that starts in the piece, if one does.
+                std::optional<int64_t> time;
+                for (size_t n = 0; n < pictureStarts.size() && !time; ++n)
+                {
+                    if (pictureStarts[n] >= i && pictureStarts[n] < i + piece)
+                    {
+                        time = static_cast<int64_t>(n) * 100;
+                    }
+                }
+                ASSERT_TRUE(decoder.PushStream(std::span(stream).subspan(i, std::min(piece, stream.size() - i)), time));
+                collect();
+            }
+            decoder.Drain();
+            collect();
+            ExpectFrameOrder(lumas);
+            // Each picture keeps its time through reordering; pieces holding several starts time the first.
+            ASSERT_EQ(times.size(), static_cast<size_t>(kFrames8));
+            if (piece < 8)
+            {
+                std::ranges::sort(times);
+                for (size_t n = 0; n < times.size(); ++n)
+                {
+                    EXPECT_EQ(times[n], static_cast<int64_t>(n) * 100);
+                }
+            }
+        }
+    }
+
     TEST(HevcStreamDecoder, TellsLengthsFromStartCodes)
     {
         // A 260-byte NAL unit: its length reads 00 00 01 04, like a start code.
