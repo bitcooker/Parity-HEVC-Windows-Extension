@@ -52,6 +52,9 @@ $notices = [System.Text.StringBuilder]::new()
 [void]$notices.AppendLine('')
 [void]$notices.AppendLine('Parity HEVC Extension is licensed under the GNU General Public License, version 3 or later')
 [void]$notices.AppendLine('(License.txt). Its binaries contain the components below, statically linked; their licences follow.')
+[void]$notices.AppendLine('')
+[void]$notices.AppendLine('HEVC (H.265) is covered by patents. Neither this licence nor those below grant rights under other')
+[void]$notices.AppendLine('companies'' patents: https://github.com/bitcooker/Parity-HEVC-Windows-Extension/blob/main/docs/legal.md')
 foreach ($port in 'x265', 'ffmpeg', 'libheif', 'libde265', 'wil') {
     $spdx = Get-Content (Join-Path $share "$port\vcpkg.spdx.json") -Raw | ConvertFrom-Json
     $package = $spdx.packages | Where-Object name -EQ $port | Select-Object -First 1
