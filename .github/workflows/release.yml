@@ -12,8 +12,6 @@
 # The tag must match version.txt before anything is built, and the built binaries and setup (version.txt plus
 # the build number) must match the tag before anything is published, so the release, the installer and the
 # installed app always carry the same version.
-#
-# The repository is private, so releases are visible only to people with access to it (docs/legal.md).
 name: Release
 
 on:

@@ -123,6 +123,3 @@ cannot disagree. Pull after a release made on GitHub, since it may have committe
 Increase MAJOR for incompatible changes, MINOR for new features and PATCH for fixes; Windows
 Installer upgrades compare only these three parts, and any build replaces any other of the
 same or an older version.
-
-The repository is private, so artifacts and releases are visible only to its owner and
-collaborators: the setup is not published ([docs/legal.md](../docs/legal.md)).

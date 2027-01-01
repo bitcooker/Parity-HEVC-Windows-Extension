@@ -70,5 +70,6 @@ Why these: see [ADR 0001](adr/0001-toolchain.md).
 | [GoogleTest](https://github.com/google/googletest) | Unit tests (tests only) | BSD-3-Clause |
 
 The libraries are linked statically into one DLL (vcpkg triplet `x64-windows-static-md`),
-so no third-party DLLs are loaded into host processes. That is fine for personal use;
-distribution would require dynamic LGPL linking, see [legal.md](legal.md).
+so no third-party DLLs are loaded into host processes. The LGPL allows this when users can
+rebuild with their own version of a library, which the complete source under the GPL
+provides; see [legal.md](legal.md).

@@ -18,7 +18,7 @@
   <Package Name="Parity HEVC Extension" Manufacturer="bitcooker" Version="$(var.Version)"
            UpgradeCode="{3216D4AC-4036-4B0B-A79F-4D494B6ECF93}" Scope="perMachine" Compressed="yes"
            InstallerVersion="500">
-    <SummaryInformation Description="HEIC/HEIF and HEVC support for Windows (personal use)" />
+    <SummaryInformation Description="HEIC/HEIF and HEVC support for Windows" />
 
     <!-- The old version is removed completely before the new files are copied, so builds of the same
          version can replace each other too. -->

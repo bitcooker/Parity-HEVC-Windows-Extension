@@ -6,9 +6,8 @@ photos, Photos and Paint save them, Explorer rotates them losslessly, and video 
 get an HEVC decoder.
 
 > **Licence:** GNU GPL v3 or later ([LICENSE](LICENSE)); third-party components in
-> [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-> **Personal use:** HEVC is covered by patents, which the GPL does not license. The project
-> is built for the author's own computer and not published; see [docs/legal.md](docs/legal.md).
+> [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). HEVC is patented, and the GPL grants no
+> patent licence: [docs/legal.md](docs/legal.md).
 
 ## Contents
 

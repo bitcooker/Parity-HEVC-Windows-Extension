@@ -15,4 +15,4 @@ Needs 64-bit Windows 10 or 11. The files are not code-signed: if SmartScreen war
 
 ---
 
-GPL-3.0-or-later · Personal use only, as HEVC is patented ([details]({{REPO}}/blob/{{TAG}}/docs/legal.md)) · [Full changelog]({{CHANGELOG}})
+GPL-3.0-or-later · HEVC is patented ([details]({{REPO}}/blob/{{TAG}}/docs/legal.md)) · [Full changelog]({{CHANGELOG}})

@@ -167,7 +167,7 @@ Traced with `HeifEncodeCheck --hook` and a logging build of the encoder:
   its parameter sets pass validation, but the slice data itself is the GPU driver's to
   handle; set `HardwareDecoding` to 0 (see [architecture.md](architecture.md)) to keep
   everything on the CPU.
-- **Not published.** The code is GPL-3.0-or-later, but HEVC patents restrict distribution; the repository is private. See [legal.md](legal.md).
+- **No patent licence.** HEVC is patented, which the code's GPL licence does not cover. See [legal.md](legal.md).
 - **Memory exhaustion.** When memory runs out, decodes fail with `E_OUTOFMEMORY` and the
   host keeps running. At the very edge, when not even a thread's stack can grow, Windows
   ends the process with a stack overflow; that affects every program and cannot be
@@ -230,4 +230,4 @@ Behaviour worth knowing:
 | Hostile or corrupt files | High | libheif security limits, bounds checks, fuzzing |
 | Windows updates change how Photos picks decoders | Medium | Phase 4 documents the mechanism; re-check after feature updates |
 | Conflicts with Microsoft's HEIF extension or CopyTrans HEIC | Medium | Save and restore registrations; test install and uninstall with both present |
-| Static LGPL linking | None for personal use | Switch to DLLs before any distribution |
+| Static LGPL linking | None while the complete source accompanies builds | Keep the source available under the GPL |

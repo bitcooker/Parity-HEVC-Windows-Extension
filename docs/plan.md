@@ -163,7 +163,7 @@ because Windows' built-in HEIF encoder needs an HEVC encoder.
   I420 input (and whatever Windows' HEIF encoder offers), quality and bit rate from the
   codec API properties it sets, intra-only output for still pictures, Annex B output with
   parameter sets. Windows' HEIF encoder keeps writing the container, EXIF and thumbnails.
-- x265 is GPL-2.0; fine for personal use, see [legal.md](legal.md).
+- x265 is GPL-2.0-or-later, so the DLL is too; see [legal.md](legal.md).
 - **Check:** "Save as" HEIC from Photos and Paint writes a file that decodes in our
   decoder, libheif and on an iPhone; rotating in Photo Viewer saves; quality at default
   settings is visually lossless (PSNR against the source above 40 dB); EXIF survives; a
